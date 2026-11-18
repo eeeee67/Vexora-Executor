@@ -8,8 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="VexoraApp" HintPath="../Artifacts/Release/VexoraApp.dll" />
-    <Compile Include="../VexoraApp/HostService.cs" Link="HostService.cs" />
-    <Compile Include="../VexoraApp/NamedPipeClient.cs" Link="NamedPipeClient.cs" />
+    <Compile Include="../HostService.cs" Link="HostService.cs" />
+    <Compile Include="../NamedPipeClient.cs" Link="NamedPipeClient.cs" />
     <Content Include="../Artifacts/Release/Native/*" Link="Native/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

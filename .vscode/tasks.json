@@ -1,0 +1,21 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Vexora: build native and desktop",
+      "type": "process",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}/scripts/Invoke-Vexora.ps1", "-Action", "Build"],
+      "problemMatcher": "$msCompile",
+      "group": "build"
+    },
+    {
+      "label": "Vexora: run tests",
+      "type": "process",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}/scripts/Invoke-Vexora.ps1", "-Action", "Test"],
+      "problemMatcher": "$msCompile",
+      "group": "test"
+    }
+  ]
+}

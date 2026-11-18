@@ -1,0 +1,40 @@
+name: Windows verification
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build native x64 host and DLL
+        shell: pwsh
+        run: ./scripts/Build-Native.ps1
+      - name: Build and run .NET analyzers
+        shell: pwsh
+        run: dotnet build VexoraApp/VexoraApp.csproj -c Release -o VexoraApp/Artifacts/Release -p:RunAnalyzers=true
+      - name: Run WinForms and standalone Luau tests
+        shell: pwsh
+        run: |
+          dotnet run --project VexoraApp/Tests -c Release 2>&1 | Tee-Object VexoraApp/Artifacts/CI-Tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package and verify bundled runtime
+        shell: pwsh
+        run: ./scripts/New-ReleasePackage.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-verification
+          path: |
+            VexoraApp/Artifacts/Distribution/
+            VexoraApp/Artifacts/CI-Tests.txt
+          if-no-files-found: error

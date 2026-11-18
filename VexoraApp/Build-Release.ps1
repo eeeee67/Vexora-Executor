@@ -4,7 +4,7 @@ param(
     [string]$Output = (Join-Path $PSScriptRoot 'Artifacts/Release')
 )
 $ErrorActionPreference = 'Stop'
-$project = Join-Path $PSScriptRoot 'VexoraApp'
+$project = $PSScriptRoot
 $native = Join-Path $project 'Native'
 $luau = Join-Path $native 'Dependencies/luau'
 if (!(Test-Path (Join-Path $luau 'VM/include/lua.h'))) {

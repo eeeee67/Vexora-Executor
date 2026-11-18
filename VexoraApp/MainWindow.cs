@@ -5,6 +5,8 @@ namespace VexoraApp;
 
 public class MainWindow : Form
 {
+    private static readonly string[] SectionKeys = ["Executor", "Library", "Logs", "Settings", "Themes", "About"];
+    private static readonly string[] SectionNames = ["Script workspace", "Script library", "Logs", "Settings", "Themes", "About"];
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam);
 
@@ -19,6 +21,9 @@ public class MainWindow : Form
     private readonly ConsolePanel _console;
     private readonly ExecutorPanel _editor;
     private readonly Button _maximize;
+    private readonly Label _sectionTitle = new() { Dock = DockStyle.Fill, Font = Theme.TitleFont,
+        ForeColor = Theme.SoftSilver, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+    private readonly ToolTip _tips = new();
     private bool _collapsed;
     private string _activeSection = "Executor";
 
@@ -43,8 +48,17 @@ public class MainWindow : Form
         _editor.ApplySettings(_settings.Settings);
         _sections.Add("Executor", _editor);
         var workspace = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12) };
+        var sectionHeader = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Theme.Obsidian };
+        var jump = ChromeButton("Jump to…", "Jump to a section", OpenNavigationMenu);
+        jump.Width = 108;
+        jump.BackColor = Theme.SurfaceHover;
+        jump.Font = Theme.NavFont;
+        _tips.SetToolTip(jump, "Jump to a section (Ctrl+K)");
+        sectionHeader.Controls.Add(_sectionTitle);
+        sectionHeader.Controls.Add(jump);
         workspace.Controls.Add(_content);
         workspace.Controls.Add(_console);
+        workspace.Controls.Add(sectionHeader);
         Controls.Add(workspace);
         BuildSidebar();
         Controls.Add(_sidebar);
@@ -126,15 +140,17 @@ public class MainWindow : Form
             toggle.AccessibleName = _collapsed ? "Expand sidebar" : "Collapse sidebar";
             UpdateNavigation();
         };
-        foreach (var key in new[] { "Executor", "Library", "Settings", "Themes", "Logs", "About" })
+        for (int i = 0; i < SectionKeys.Length; i++)
         {
+            string key = SectionKeys[i];
             var button = new Button
             {
-                Tag = key, AccessibleName = key == "Library" ? "Script Library" : key,
+                Tag = key, AccessibleName = SectionNames[i],
                 Dock = DockStyle.Top, Height = 43, Font = Theme.NavFont, AutoEllipsis = true,
                 FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
                 FlatAppearance = { BorderSize = 0, MouseOverBackColor = Theme.SurfaceHover },
             };
+            _tips.SetToolTip(button, $"{SectionNames[i]} (Ctrl+{i + 1})");
             button.Click += (_, _) => ShowSection(key);
             button.Paint += (_, e) =>
             {
@@ -170,6 +186,7 @@ public class MainWindow : Form
     private void ShowSection(string section)
     {
         _activeSection = section;
+        _sectionTitle.Text = SectionNames[Array.IndexOf(SectionKeys, section)];
         UpdateNavigation();
         if (!_sections.TryGetValue(section, out var panel))
         {
@@ -188,6 +205,47 @@ public class MainWindow : Form
         if (panel.Parent is null) _content.Controls.Add(panel);
         foreach (var entry in _sections.Values) entry.Visible = entry == panel;
         panel.BringToFront();
+    }
+
+    private void OpenNavigationMenu()
+    {
+        var menu = new ContextMenuStrip
+        {
+            BackColor = Theme.Graphite,
+            ForeColor = Theme.SoftSilver,
+            ShowImageMargin = false,
+        };
+        for (int i = 0; i < SectionKeys.Length; i++)
+        {
+            string key = SectionKeys[i];
+            var item = new ToolStripMenuItem(SectionNames[i]) { ShortcutKeyDisplayString = $"Ctrl+{i + 1}" };
+            item.Click += (_, _) => ShowSection(key);
+            menu.Items.Add(item);
+        }
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        menu.Show(_sectionTitle, new Point(0, _sectionTitle.Height));
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.K))
+        {
+            OpenNavigationMenu();
+            return true;
+        }
+        int index = (int)(keyData & Keys.KeyCode) - (int)Keys.D1;
+        if ((keyData & Keys.Modifiers) == Keys.Control && index >= 0 && index < SectionKeys.Length)
+        {
+            ShowSection(SectionKeys[index]);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _tips.Dispose();
+        base.Dispose(disposing);
     }
 
     private LibraryPanel BuildLibrary()

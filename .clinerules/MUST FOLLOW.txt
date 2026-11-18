@@ -1,1 +1,0 @@
-You will help me make a Roblox Executor that uses DLL injection to run scripts on my client in a running roblox process

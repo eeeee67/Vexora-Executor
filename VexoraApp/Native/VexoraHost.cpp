@@ -1,342 +1,119 @@
-// VexoraHost.exe
-// Windows host process that loads VexoraRuntime.dll and provides
-// named-pipe IPC for script execution requests.
-//
-// This is a separate host process (VexoraApp launches it as needed)
-// so the .NET GUI application does not need to directly load native code.
-//
-// Usage: VexoraHost.exe [pipeName]
-//   pipeName: Optional named pipe path. Defaults to \\.\pipe\VexoraIPC.
-
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <stdio.h>
-#include <string.h>
-#include <stdlib.h>
-#include <conio.h>
-#include <vector>
+#include "VexoraRuntime.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <iterator>
 #include <string>
 
-#pragma comment(lib, "rpcrt4.lib")
-
-// ============================================================================
-// Protocol Message Types (must match C# NamedPipeClient.MessageType enum)
-// ============================================================================
-
-enum MessageType : uint32_t
+namespace
 {
-    MSG_TYPE_LOG       = 1,    // [host] -> [client] Diagnostic log
-    MSG_TYPE_EXEC_START = 2,   // [client] -> [host] Execute script request
-    MSG_TYPE_EXEC_RESULT = 3,  // [host] -> [client] Script execution result
-    MSG_TYPE_EXEC_ERROR = 4,   // [host] -> [client] Script execution error
-    MSG_TYPE_DLL_LOADED = 5,   // [host] -> [client] DLL loaded confirmation
-    MSG_TYPE_DLL_UNLOADED = 6, // [host] -> [client] DLL unloaded confirmation
-    MSG_TYPE_DLL_LOAD_FAILED = 7, // [host] -> [client] DLL load failure
-    MSG_TYPE_PING       = 8,   // [any] -> [any] Heartbeat
-    MSG_TYPE_PONG       = 9,   // [any] -> [any] Heartbeat response
-    MSG_TYPE_ERROR      = 10,  // [host] -> [client] Generic error
-    MSG_TYPE_STREAM     = 11,  // [host] -> [client] Streaming output
-};
+HANDLE pipe = INVALID_HANDLE_VALUE;
 
-// ============================================================================
-// Simple JSON String Builder (minimal - no escaping needed for our use case)
-// ============================================================================
-
-static void AppendJson(StringBuilder& sb, const char* key, const char* value)
+bool Transfer(void* data, DWORD size, bool write)
 {
-    sb.Append(key);
-    sb.Append("\":\"");
-    sb.Append(value);
-    sb.Append("\",");
-}
-
-static void AppendJsonNum(StringBuilder& sb, const char* key, int value)
-{
-    sb.Append(key);
-    sb.Append(":");
-    sb.Append(std::to_string(value));
-    sb.Append(",");
-}
-
-// ============================================================================
-// Named Pipe Server using Windows named pipes (CreateNamedPipe)
-// ============================================================================
-
-class NamedPipeServer
-{
-    HANDLE m_pipe;
-    bool m_running;
-
-public:
-    NamedPipeServer()
-        : m_pipe(INVALID_HANDLE_VALUE), m_running(false)
+    auto* cursor = static_cast<char*>(data);
+    while (size != 0)
     {
-    }
-
-    bool Start(const char* pipeName, bool clientFirst = true)
-    {
-        m_running = true;
-
-        // Create a named pipe for local IPC
-        m_pipe = CreateFileA(
-            pipeName,
-            GENERIC_READ | GENERIC_WRITE,
-            0,              // no shared access
-            nullptr,        // default security attributes
-            OPEN_EXISTING,  // opens existing pipe
-            0,              // attribute flags and flags
-            nullptr);       // no template file
-
-        if (m_pipe == INVALID_HANDLE_VALUE)
-        {
-            DWORD err = GetLastError();
-            printf("Failed to connect to named pipe '%s' (error %lu)\n", pipeName, err);
-            m_running = false;
+        DWORD transferred = 0;
+        BOOL ok = write
+            ? WriteFile(pipe, cursor, size, &transferred, nullptr)
+            : ReadFile(pipe, cursor, size, &transferred, nullptr);
+        if (!ok || transferred == 0)
             return false;
-        }
-
-        // If we're the server and client should connect first, wait for connection
-        // (In our design, VexoraApp connects first, then host starts listening)
-        if (clientFirst)
-        {
-            // Wait for client to connect - will get error if nobody connected yet
-            // The client connects first, then host starts
-        }
-
-        return m_running;
+        cursor += transferred;
+        size -= transferred;
     }
-
-    void Stop()
-    {
-        m_running = false;
-        if (m_pipe != INVALID_HANDLE_VALUE)
-        {
-            CloseHandle(m_pipe);
-            m_pipe = INVALID_HANDLE_VALUE;
-        }
-    }
-
-    bool IsRunning() const { return m_running && m_pipe != INVALID_HANDLE_VALUE; }
-
-    // Send a message with type and payload
-    bool SendMessage(uint32_t type, const char* payload)
-    {
-        if (!IsRunning() || m_pipe == INVALID_HANDLE_VALUE)
-            return false;
-
-        // Build simple JSON-like message: {"type":N,"payload":"..."}
-        // Using fixed-size buffer for simplicity
-        char buffer[256];
-        snprintf(buffer, sizeof(buffer), "{\"type\":%u", type);
-
-        if (payload && payload[0] != '\0')
-        {
-            strncat_s(buffer, sizeof(buffer), ",\"payload\":\"", _TRUNCATE);
-            strncat_s(buffer, sizeof(buffer), payload, _TRUNCATE);
-            strncat_s(buffer, sizeof(buffer), "\"}", _TRUNCATE);
-        }
-        else
-        {
-            strncat_s(buffer, sizeof(buffer), "}", _TRUNCATE);
-        }
-
-        DWORD written;
-        BOOL ok = WriteFile(m_pipe, buffer, (DWORD)strlen(buffer), &written, nullptr);
-        return ok != 0;
-    }
-
-    // Send just a type number
-    bool SendType(uint32_t type)
-    {
-        return SendMessage(type, nullptr);
-    }
-};
-
-// ============================================================================
-// VexoraRuntime Management
-// ============================================================================
-
-static HMODULE g_runtimeDll = nullptr;
-static bool g_runtimeLoaded = false;
-static bool g_running = true;
-
-// ============================================================================
-// Log callback that forwards to our internal log AND IPC
-// ============================================================================
-
-static NamedPipeServer* g_pipeServer = nullptr;
-
-static void VexoraLogCallback(const char* message, int level)
-{
-    const char* levelStr = (level == 0) ? "INFO" : (level == 1) ? "WARN" : "ERROR";
-
-    // Forward to IPC if pipe server is available
-    if (g_pipeServer)
-    {
-        char msg[256];
-        snprintf(msg, sizeof(msg), "%s: %s", levelStr, message);
-        g_pipeServer->SendMessage((uint32_t)5, msg); // MSG_TYPE_DLL_LOADED as generic log
-    }
-
-    // Log to console
-    printf("[%s] %s\n", levelStr, message);
+    return true;
 }
 
-// ============================================================================
-// Script execution (simplified - would call VexoraRuntime_ExecuteScript in full impl)
-// ============================================================================
-
-// Validate script syntax (mock implementation)
-static int ValidateSyntax(const char* script, char* errorOut, int errorMaxLen)
+bool Send(uint32_t type, const char* text)
 {
-    // Simple check: non-empty script
-    if (script == nullptr || script[0] == '\0')
-    {
-        snprintf(errorOut, errorMaxLen, "Empty script");
-        return 1;
-    }
-    snprintf(errorOut, errorMaxLen, "OK");
-    return 0;
+    uint32_t header[] = {type, static_cast<uint32_t>(std::strlen(text))};
+    return Transfer(header, sizeof(header), true)
+        && Transfer(const_cast<char*>(text), header[1], true);
 }
 
-// ============================================================================
-// Main Entry Point
-// ============================================================================
-
-int main(int argc, char* argv[])
+void VEXORA_CALL Log(const char* message, int)
 {
-    // Parse pipe name from arguments
-    const char* pipeName = "VexoraIPC";
-    if (argc > 1)
+    Send(1, message);
+}
+
+int Run(HMODULE runtime)
+{
+    const auto initialize = reinterpret_cast<decltype(&VexoraRuntime_Initialize)>(
+        GetProcAddress(runtime, "VexoraRuntime_Initialize"));
+    const auto shutdown = reinterpret_cast<decltype(&VexoraRuntime_Shutdown)>(
+        GetProcAddress(runtime, "VexoraRuntime_Shutdown"));
+    const auto setLog = reinterpret_cast<decltype(&VexoraRuntime_SetLogCallback)>(
+        GetProcAddress(runtime, "VexoraRuntime_SetLogCallback"));
+    const auto execute = reinterpret_cast<decltype(&VexoraRuntime_ExecuteScript)>(
+        GetProcAddress(runtime, "VexoraRuntime_ExecuteScript"));
+
+    if (!initialize || !shutdown || !setLog || !execute || initialize() != 0)
+        return Send(3, "Runtime initialization failed") ? 0 : 1;
+
+    setLog(Log);
+    int status = 0;
+    if (!Send(4, ""))
+        status = 1;
+    uint32_t size = 0;
+    while (status == 0 && Transfer(&size, sizeof(size), false))
     {
-        pipeName = argv[1];
-    }
-
-    // Initialize named pipe server
-    NamedPipeServer pipeServer;
-    if (!pipeServer.Start(pipeName, true)) // clientFirst=true means we wait for client
-    {
-        printf("Failed to initialize named pipe server.\n");
-        return 1;
-    }
-
-    g_pipeServer = &pipeServer;
-
-    printf("VexoraHost starting on pipe: %s\n", pipeName);
-
-    // Load the runtime DLL
-    char dllPath[MAX_PATH];
-    GetModuleFileNameA(nullptr, dllPath, MAX_PATH);
-    char* lastSlash = strrchr(dllPath, '\\');
-    if (lastSlash)
-    {
-        *(lastSlash + 1) = '\0';
-        strcat_s(dllPath, MAX_PATH, "VexoraRuntime.dll");
-    }
-    else
-    {
-        strcpy_s(dllPath, MAX_PATH, "VexoraRuntime.dll");
-    }
-
-    // Send DLL load attempt status
-    bool dllLoaded = false;
-    HMODULE runtimeDll = LoadLibraryA(dllPath);
-    if (runtimeDll)
-    {
-        g_runtimeDll = runtimeDll;
-        g_runtimeLoaded = true;
-        dllLoaded = true;
-
-        // Send DLL loaded confirmation
-        pipeServer.SendMessage((uint32_t)5, "VexoraRuntime loaded successfully"); // MSG_TYPE_DLL_LOADED
-        printf("VexoraRuntime.dll loaded successfully.\n");
-    }
-    else
-    {
-        DWORD err = GetLastError();
-        char errMsg[256];
-        snprintf(errMsg, sizeof(errMsg), "Failed to load VexoraRuntime.dll (error %lu)", err);
-        pipeServer.SendMessage((uint32_t)7, errMsg); // MSG_TYPE_DLL_LOAD_FAILED
-        printf("%s\n", errMsg);
-
-        // Still allow host to run for other functionality
-        pipeServer.SendMessage((uint32_t)10, errMsg); // MSG_TYPE_STREAM
-    }
-
-    // Main message loop
-    printf("VexoraHost ready. Waiting for script execution requests...\n");
-
-    // Simple event loop - wait for pipe messages
-    while (g_running)
-    {
-        // Peek for messages
-        DWORD bytesAvailable;
-        if (PeekNamedPipe(g_pipeServer->m_pipe, nullptr, 0, nullptr, &bytesAvailable, nullptr) && bytesAvailable > 0)
+        if (size > 1024 * 1024)
         {
-            // Read message type
-            char buffer[256];
-            DWORD bytesRead;
-            if (ReadFile(g_pipeServer->m_pipe, buffer, sizeof(buffer) - 1, &bytesRead, nullptr))
-            {
-                buffer[bytesRead] = '\0';
-
-                // Simple JSON parsing - extract type
-                int msgType = 0;
-                if (strstr(buffer, "\"type\":"))
-                {
-                    // Extract the type number after "\"type\":"
-                    char* typeStart = strstr(buffer, "\"type\":");
-                    if (typeStart)
-                    {
-                        typeStart += 8; // skip past "\"type\":"
-                        char* typeEnd = strchr(typeStart, ',');
-                        if (typeEnd) *typeEnd = '\0';
-                        msgType = atoi(typeStart);
-                    }
-                }
-
-                // Handle messages
-                switch (msgType)
-                {
-                    case 2: // MSG_TYPE_EXEC_START - execute script
-                    {
-                        // Extract payload (script source)
-                        char* payloadStart = strstr(buffer, "\"payload\":");
-                        if (payloadStart)
-                        {
-                            payloadStart += 11; // skip past "\"payload\":"
-                            char* payloadEnd = strchr(payloadStart, '}');
-                            if (payloadEnd) *payloadEnd = '\0';
-
-                            char error[4096] = {0};
-                            int result = ValidateSyntax(payloadStart, error, sizeof(error));
-
-                            if (result == 0)
-                            {
-                                // Script is valid - send result
-                                pipeServer.SendMessage((uint32_t)3, "Script executed OK"); // MSG_TYPE_EXEC_RESULT
-                            }
-                            else
-                            {
-                                pipeServer.SendMessage((uint32_t)4, error); // MSG_TYPE_EXEC_ERROR
-                            }
-                        }
-                        break;
-                    }
-                    case 8: // MSG_TYPE_PING - respond with pong
-                    {
-                        pipeServer.SendMessage((uint32_t)9, ""); // MSG_TYPE_PONG
-                        break;
-                    }
-                }
-            }
+            status = 1;
+            break;
         }
+        std::string source(size, '\0');
+        if (!Transfer(source.data(), size, false))
+        {
+            status = 1;
+            break;
+        }
+        char error[4096]{};
+        const int result = source.find('\0') == std::string::npos
+            ? execute(source.c_str(), "=Script", error, sizeof(error))
+            : 1;
+        if (!Send(result ? 3 : 2, result ? (*error ? error : "Invalid script source") : ""))
+            status = 1;
+    }
+    shutdown();
+    return status;
+}
+}
 
-        // Small sleep to avoid busy-wait
-        Sleep(50);
+int wmain(int argc, wchar_t** argv)
+{
+    if (argc != 2 || std::wcsncmp(argv[1], L"Vexora-", 7) != 0 || std::wcslen(argv[1]) != 39)
+        return 2;
+
+    std::wstring endpoint = L"\\\\.\\pipe\\";
+    endpoint += argv[1];
+    pipe = CreateFileW(endpoint.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
+        OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE)
+        return 3;
+
+    wchar_t path[32768];
+    DWORD length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+    HMODULE runtime = nullptr;
+    if (length && length < std::size(path))
+    {
+        std::wstring dll(path, length);
+        dll.resize(dll.find_last_of(L'\\') + 1);
+        dll += L"VexoraRuntime.dll";
+        runtime = LoadLibraryExW(dll.c_str(), nullptr,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
 
-    // Cleanup
-    if (runtimeDll) FreeLibrary(runtimeDll);
-    pipeServer.Stop();
-    return 0;
+    const int result = runtime ? Run(runtime)
+        : (Send(3, "Unable to load VexoraRuntime.dll") ? 0 : 4);
+    if (runtime)
+        FreeLibrary(runtime);
+    CloseHandle(pipe);
+    return result;
 }

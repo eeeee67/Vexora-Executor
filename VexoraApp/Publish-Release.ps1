@@ -4,7 +4,7 @@ param(
     [string]$Zip = (Join-Path $PSScriptRoot 'Artifacts/Vexora-Windows-x64.zip')
 )
 $ErrorActionPreference = 'Stop'
-$project = Join-Path $PSScriptRoot 'VexoraApp/VexoraApp.csproj'
+$project = Join-Path $PSScriptRoot 'VexoraApp.csproj'
 & $Dotnet publish $project -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o $Output --nologo
 if ($LASTEXITCODE) { throw 'Desktop publish failed.' }
 $files = 'VexoraApp.exe','Native/VexoraHost.exe','Native/VexoraRuntime.dll','Native/Luau-LICENSE.txt'

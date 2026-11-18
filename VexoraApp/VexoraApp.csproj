@@ -5,6 +5,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <UseWPF>false</UseWPF>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Tests/**;Artifacts/**;Backup/**;check/**;Native/**</DefaultItemExcludes>
     <RootNamespace>VexoraApp</RootNamespace>
     <AssemblyName>VexoraApp</AssemblyName>
     <Company>Vexora</Company>

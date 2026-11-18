@@ -1,11 +1,28 @@
 /Artifacts/
+/VexoraApp/Artifacts/
+/VexoraApp/Backup/
+/VexoraApp/check/
+/VexoraApp/Native/Dependencies/
 /Research/Roblox-Injector/
 /Roblox-Injector-master/
-/Roblox-Injector-master.zip
-/Real Roblox/
 /Executor sources/
+/Real Roblox/
 /VexoraApp_Backup_*/
-/check/
+/.clinerules/
+/VexoraApp/.clinerules/
 **/bin/
 **/obj/
-/VexoraApp/Native/Dependencies/
+**/.vs/
+**/.env*
+*.exe
+*.dll
+*.pdb
+*.zip
+*.log
+*.pfx
+*.pem
+*.key
+*.gguf
+*.safetensors
+*.user
+/VexoraApp/.gitignore
