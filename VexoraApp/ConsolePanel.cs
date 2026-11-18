@@ -85,9 +85,13 @@ public class ConsolePanel : Panel
         _btnExport.Click += (_, _) => ExportLog();
 
         _toolbar.Controls.Add(consoleLabel);
-        _toolbar.Controls.Add(_btnClear);
-        _toolbar.Controls.Add(_btnCopy);
-        _toolbar.Controls.Add(_btnExport);
+        var actions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right, AutoSize = true, WrapContents = false,
+            FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 1, 4, 0),
+        };
+        actions.Controls.AddRange([_btnClear, _btnCopy, _btnExport]);
+        _toolbar.Controls.Add(actions);
 
         _output = new RichTextBox
         {
@@ -103,12 +107,6 @@ public class ConsolePanel : Panel
         Controls.Add(_output);
         Controls.Add(_toolbar);
 
-        Resize += (_, _) =>
-        {
-            _btnClear.Location = new Point(Width - 224, 4);
-            _btnCopy.Location = new Point(Width - 156, 4);
-            _btnExport.Location = new Point(Width - 88, 4);
-        };
     }
 
     public void Log(string message, Color? color = null)

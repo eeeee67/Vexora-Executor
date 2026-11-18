@@ -8,46 +8,119 @@ internal static class HostService
     public static async Task<string?> ExecuteScriptAsync(
         string script, Action<string> log, CancellationToken cancellationToken)
     {
+        await using var connection = await HostConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
+        return await connection.ExecuteAsync(script, log, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+internal sealed class HostConnection : IAsyncDisposable
+{
+    private readonly NamedPipeClient _pipe;
+    private readonly Process _process;
+    private bool _disposed;
+
+    private HostConnection(NamedPipeClient pipe, Process process)
+    {
+        _pipe = pipe;
+        _process = process;
+    }
+
+    public bool HasExited => _disposed || _process.HasExited;
+
+    private static string HostPath => Path.Combine(AppContext.BaseDirectory, "Native", "VexoraHost.exe");
+
+    public static string? CheckDeployment()
+    {
+        var runtimePath = Path.Combine(AppContext.BaseDirectory, "Native", "VexoraRuntime.dll");
+        var missing = new[] { HostPath, runtimePath }.Where(path => !File.Exists(path)).ToArray();
+        return missing.Length == 0 ? null :
+            $"Missing Vexora deployment file(s): {string.Join(", ", missing)}. Extract the entire Release ZIP beside VexoraApp.exe.";
+    }
+
+    public static async Task<HostConnection> OpenAsync(CancellationToken token, string? hostPath = null)
+    {
+        if (hostPath is null && CheckDeployment() is { } dependencyError)
+            throw new FileNotFoundException(dependencyError);
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        token.ThrowIfCancellationRequested();
+        var pipe = new NamedPipeClient();
+        var info = new ProcessStartInfo
+        {
+            FileName = hostPath ?? HostPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        info.ArgumentList.Add(pipe.Name);
+        HostConnection? connection = null;
+        try
+        {
+            var process = Process.Start(info) ?? throw new IOException("Unable to start VexoraHost.");
+            connection = new HostConnection(pipe, process);
+            await pipe.ConnectAsync(process.Id, deadline.Token).ConfigureAwait(false);
+            return connection;
+        }
+        catch (Exception error)
+        {
+            if (connection != null)
+                await connection.DisposeAsync().ConfigureAwait(false);
+            else
+                pipe.Dispose();
+
+            if (error is OperationCanceledException && !token.IsCancellationRequested)
+                throw new TimeoutException("VexoraHost did not initialize within eight seconds.", error);
+            throw;
+        }
+    }
+
+    public async Task<string?> ExecuteAsync(string script, Action<string> log, CancellationToken token)
+    {
         if (script.Contains('\0') || Encoding.UTF8.GetByteCount(script) > 1024 * 1024)
             throw new ArgumentException("Script must be UTF-8 text up to 1 MiB without NUL characters.");
 
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(8));
-        deadline.Token.ThrowIfCancellationRequested();
-        using var pipe = new NamedPipeClient();
-        using var process = new Process
-        {
-            StartInfo = new ProcessStartInfo
-            {
-                FileName = Path.Combine(AppContext.BaseDirectory, "Native", "VexoraHost.exe"),
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            }
-        };
-        process.StartInfo.ArgumentList.Add(pipe.Name);
-        process.Start();
         try
         {
-            await pipe.ConnectAsync(process.Id, deadline.Token).ConfigureAwait(false);
-            var result = await pipe.ExecuteAsync(Encoding.UTF8.GetBytes(script), log, deadline.Token)
-                .ConfigureAwait(false);
-            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
-            if (process.ExitCode != 0)
-                throw new IOException($"VexoraHost exited with code {process.ExitCode}.");
+            using var abort = deadline.Token.Register(AbortProcess);
+            var result = await _pipe.ExecuteAsync(Encoding.UTF8.GetBytes(script), log, deadline.Token).ConfigureAwait(false);
+            deadline.Token.ThrowIfCancellationRequested();
             return result;
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception error) when (error is IOException or OperationCanceledException)
         {
-            throw new TimeoutException("VexoraHost exceeded its startup or execution deadline.");
+            await DisposeAsync().ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (error is OperationCanceledException && !token.IsCancellationRequested)
+                throw new TimeoutException("VexoraHost exceeded its execution deadline.", error);
+            throw;
         }
-        finally
+    }
+
+    private void AbortProcess()
+    {
+        try { _process.Kill(); }
+        catch (InvalidOperationException) { }
+        catch (System.ComponentModel.Win32Exception) when (_process.HasExited) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _pipe.Dispose();
+        using var grace = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+        try
         {
-            if (!process.HasExited)
-            {
-                try { process.Kill(); }
-                catch (InvalidOperationException) when (process.HasExited) { }
-                await process.WaitForExitAsync().ConfigureAwait(false);
-            }
+            await _process.WaitForExitAsync(grace.Token).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            try { _process.Kill(); }
+            catch (InvalidOperationException) when (_process.HasExited) { }
+            await _process.WaitForExitAsync().ConfigureAwait(false);
+        }
+        finally { _process.Dispose(); }
     }
 }

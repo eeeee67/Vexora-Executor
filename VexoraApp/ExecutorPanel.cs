@@ -14,8 +14,20 @@ public class ExecutorPanel : Panel
     private CancellationTokenSource? _execution;
     private Button _run = null!;
     private Button _cancel = null!;
+    private Button _inject = null!;
+    private Label _connectionStatus = null!;
+    private HostConnection? _connection;
+    private CancellationTokenSource? _connecting;
+    private readonly System.Windows.Forms.Timer _connectionMonitor = new() { Interval = 1000 };
     private Font? _configuredFont;
     private bool _wordWrap;
+    private bool _autoSave;
+    private bool _pendingDrafts;
+    private bool _journalError;
+    private DraftJournal? _journal;
+    private readonly System.Windows.Forms.Timer _draftTimer = new() { Interval = 1200 };
+    private readonly Dictionary<TabPage, string> _lastSaved = new();
+    private readonly HashSet<TabPage> _dirtyTabs = new();
 
     public void CancelExecution() => _execution?.Cancel();
 
@@ -24,6 +36,7 @@ public class ExecutorPanel : Panel
         var oldFont = _configuredFont;
         _configuredFont = new Font(Theme.EditorFont.FontFamily, Math.Clamp(settings.EditorFontSize, 8, 24));
         _wordWrap = settings.WordWrap;
+        _autoSave = settings.AutoSave;
         foreach (TabPage tab in _editorTabs.TabPages)
         {
             if (tab.Controls[0] is RichTextBox editor)
@@ -39,8 +52,19 @@ public class ExecutorPanel : Panel
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (disposing && !IsDisposed)
+        {
             CancelExecution();
+            _connecting?.Cancel();
+            _connectionMonitor.Dispose();
+            if (_connection is { } connection)
+                connection.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            _draftTimer.Stop();
+            FlushDrafts();
+            _draftTimer.Dispose();
+            _journal?.Dispose();
+            _journal = null;
+        }
         base.Dispose(disposing);
         if (disposing)
             _configuredFont?.Dispose();
@@ -48,105 +72,221 @@ public class ExecutorPanel : Panel
     private Panel _lineNumberPanel = null!;
     private Label _lineNumberLabel = null!;
 
-    public ExecutorPanel(ConsolePanel console)
+    public ExecutorPanel(ConsolePanel console, string? recoveryDirectory = null)
     {
         _console = console;
         BackColor = Theme.Obsidian;
         Dock = DockStyle.Fill;
         BuildUI();
+        if (HostConnection.CheckDeployment() is { } dependencyError)
+        {
+            SetConnectionStatus("Error", Theme.ErrorRed);
+            _console.LogError(dependencyError);
+        }
+        try
+        {
+            _journal = new DraftJournal(recoveryDirectory ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Vexora"));
+            var drafts = _journal.Read();
+            if (drafts.Length > 0)
+            {
+                var starter = _editorTabs.TabPages[0];
+                _editorTabs.TabPages.Remove(starter);
+                starter.Dispose();
+                foreach (var draft in drafts)
+                {
+                    CreateNewTab(draft.Name, draft.Text);
+                    var tab = _editorTabs.SelectedTab!;
+                    tab.Tag = draft.Path;
+                    GetCurrentEditor()!.Modified = true;
+                    _dirtyTabs.Add(tab);
+                    tab.Text += " •";
+                }
+                _console.LogInfo($"Recovered {drafts.Length} editor draft(s).");
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _journal?.Dispose();
+            _journal = null;
+            _console.LogWarning($"Editor recovery unavailable: {error.Message}");
+        }
+        _draftTimer.Tick += (_, _) => FlushDrafts();
+        _draftTimer.Start();
+        _connectionMonitor.Tick += (_, _) =>
+        {
+            if (_execution is null && _connection is { HasExited: true })
+            {
+                _ = _connection.DisposeAsync();
+                _connection = null;
+                SetConnectionStatus("Error", Theme.ErrorRed);
+                _console.LogError("VexoraHost exited unexpectedly.");
+            }
+        };
+        _connectionMonitor.Start();
+    }
+
+    public void FlushDrafts()
+    {
+        if (!_pendingDrafts || _journal is null) return;
+        var drafts = new List<EditorDraft>();
+        foreach (TabPage tab in _editorTabs.TabPages)
+        {
+            if (!_dirtyTabs.Contains(tab) || tab.Controls[0] is not RichTextBox editor) continue;
+            string? path = tab.Tag as string;
+            if (_autoSave && path != null && _lastSaved.TryGetValue(tab, out string? baseline))
+            {
+                try
+                {
+                    if (File.Exists(path) && new FileInfo(path).Length <= 1024 * 1024 &&
+                        string.Equals(File.ReadAllText(path), baseline, StringComparison.Ordinal))
+                    {
+                        SaveFile(tab, editor, path);
+                        continue;
+                    }
+                    _console.LogWarning($"Kept draft for {tab.Text} because the file changed on disk.");
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    _console.LogWarning($"Kept draft for {tab.Text}: {error.Message}");
+                }
+            }
+            drafts.Add(new EditorDraft(tab.Text.TrimEnd(' ', '•'), path, editor.Text));
+        }
+        try
+        {
+            _journal.Write(drafts.ToArray());
+            _journalError = false;
+            _pendingDrafts = false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            if (!_journalError) _console.LogError($"Unable to save editor drafts: {error.Message}");
+            _journalError = true;
+        }
     }
 
     private void BuildUI()
     {
         var toolbar = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 52, Padding = new Padding(10, 8, 0, 0),
+            Dock = DockStyle.Bottom, Height = 52, Padding = new Padding(6, 7, 0, 0),
             BackColor = Theme.Graphite, WrapContents = false, AutoScroll = true,
         };
         Button ActionButton(string text, Action action, Color background)
         {
             var button = new Button
             {
-                Text = text, AutoSize = true, Height = 32,
+                    Text = text, AutoSize = true, Height = 32, Font = Theme.NavFont,
                 BackColor = background, ForeColor = Theme.SoftSilver,
-                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, CausesValidation = false,
                 FlatAppearance = { BorderSize = 0 },
             };
             button.Click += (_, _) => action();
             toolbar.Controls.Add(button);
             return button;
         }
-        _run = ActionButton("Run", ExecuteScript, Theme.ElectricViolet);
+        _inject = ActionButton("Inject", ConnectHost, Theme.ElectricViolet);
+        _inject.AccessibleDescription = "Connect to the standalone Vexora host and load its runtime.";
+        _run = ActionButton("Execute", ExecuteScript, Theme.SurfaceHover);
         _cancel = ActionButton("Stop", () => _execution?.Cancel(), Theme.Graphite);
-        _cancel.Enabled = false;
-        ActionButton("New tab", () => CreateNewTab("Untitled.luau"), Theme.SurfaceHover);
+        ActionButton("Clear", ClearEditor, Theme.SurfaceHover);
         ActionButton("Open", OpenFile, Theme.SurfaceHover);
         ActionButton("Save", () => SaveCurrentFile(), Theme.SurfaceHover);
-        ActionButton("Save as", () => SaveCurrentFile(saveAs: true), Theme.SurfaceHover);
-
-        _editorTabs = new TabControl
+        _connectionStatus = new Label
         {
-            Dock = DockStyle.Fill, DrawMode = TabDrawMode.OwnerDrawFixed,
-            SizeMode = TabSizeMode.Fixed, ItemSize = new Size(168, 34),
+            AutoSize = true, Font = Theme.NavFont, Margin = new Padding(14, 8, 0, 0),
         };
-        _editorTabs.DrawItem += EditorTabs_DrawItem;
-        _editorTabs.MouseClick += EditorTabs_MouseClick;
+        toolbar.Controls.Add(_connectionStatus);
+        SetConnectionStatus("Disconnected", Theme.MutedSilver);
+
+        _editorTabs = new DarkEditorTabs
+        {
+            Dock = DockStyle.Fill, SizeMode = TabSizeMode.Fixed, ItemSize = new Size(144, 36),
+        };
         _editorTabs.SelectedIndexChanged += (_, _) => UpdateLineNumbers();
+        var tabMenu = new ContextMenuStrip();
+        tabMenu.Items.Add("New tab", null, (_, _) => CreateNewTab("Untitled.luau"));
+        tabMenu.Items.Add("Save as", null, (_, _) => SaveCurrentFile(saveAs: true));
+        tabMenu.Items.Add("Close current tab", null, (_, _) => CloseTab(_editorTabs.SelectedIndex));
+        _editorTabs.ContextMenuStrip = tabMenu;
 
         _lineNumberLabel = new Label
         {
             Dock = DockStyle.Fill, ForeColor = Theme.MutedSilver,
             Font = Theme.EditorFont, TextAlign = ContentAlignment.TopRight,
-            Padding = new Padding(0, 36, 7, 0),
+            Padding = new Padding(0, 39, 7, 0),
         };
         _lineNumberPanel = new Panel { Dock = DockStyle.Left, Width = 48, BackColor = Theme.Graphite };
         _lineNumberPanel.Controls.Add(_lineNumberLabel);
+        var tabActions = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top, Height = 37, BackColor = Theme.Graphite,
+            FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(3),
+        };
+        var add = new Button
+        {
+            Text = "+", AccessibleName = "New tab", FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.SurfaceHover, ForeColor = Theme.CyanGlow, Size = new Size(32, 26),
+            FlatAppearance = { BorderSize = 0 },
+        };
+        add.Click += (_, _) => CreateNewTab("Untitled.luau");
+        tabActions.Controls.Add(add);
         Controls.Add(_editorTabs);
         Controls.Add(_lineNumberPanel);
         Controls.Add(toolbar);
+        Controls.Add(tabActions);
         CreateNewTab("Untitled.luau");
     }
 
-    private void EditorTabs_DrawItem(object? sender, DrawItemEventArgs e)
+    private void SetConnectionStatus(string state, Color color)
     {
-        if (e.Index < 0 || e.Index >= _editorTabs.TabPages.Count) return;
-        var tab = _editorTabs.TabPages[e.Index];
-        bool isActive = e.Index == _editorTabs.SelectedIndex;
-
-        using var bgBrush = new SolidBrush(isActive ? Theme.SurfaceHover : Theme.Graphite);
-        using var textBrush = new SolidBrush(isActive ? Theme.SoftSilver : Theme.MutedSilver);
-        using var accentPen = new Pen(Theme.CyanGlow, 2);
-
-        e.Graphics.FillRectangle(bgBrush, e.Bounds);
-
-        if (isActive)
-        {
-            e.Graphics.DrawLine(accentPen,
-                e.Bounds.Left, e.Bounds.Bottom - 2,
-                e.Bounds.Right, e.Bounds.Bottom - 2);
-        }
-
-        TextRenderer.DrawText(
-            e.Graphics,
-            tab.Text,
-            Theme.NavFont,
-            e.Bounds,
-            isActive ? Theme.SoftSilver : Theme.MutedSilver,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        bool connected = state == "Connected";
+        _inject.Enabled = !connected && state != "Connecting";
+        _run.Enabled = connected && _execution is null;
+        _cancel.Enabled = connected && _execution != null;
+        _connectionStatus.ForeColor = color;
+        _connectionStatus.Text = "● " + state;
     }
 
-    private void EditorTabs_MouseClick(object? sender, MouseEventArgs e)
+    private async void ConnectHost()
     {
-        if (e.Button == MouseButtons.Right)
+        if (_connection != null || _connecting != null) return;
+        using var cancellation = new CancellationTokenSource();
+        _connecting = cancellation;
+        SetConnectionStatus("Connecting", Theme.WarningAmber);
+        try
         {
-            for (int i = _editorTabs.TabPages.Count - 1; i >= 0; i--)
+            var connection = await HostConnection.OpenAsync(cancellation.Token);
+            if (IsDisposed || cancellation.IsCancellationRequested)
             {
-                if (_editorTabs.GetTabRect(i).Contains(e.Location))
-                {
-                    CloseTab(i);
-                    return;
-                }
+                await connection.DisposeAsync();
+                return;
             }
+            _connection = connection;
+            SetConnectionStatus("Connected", Theme.CyanGlow);
+            _console.LogSuccess("Standalone Vexora host connected. Runtime DLL loaded.");
+        }
+        catch (Exception error) when (!IsDisposed)
+        {
+            SetConnectionStatus("Error", Theme.ErrorRed);
+            _console.LogError($"Host connection failed: {error.Message}");
+        }
+        catch (OperationCanceledException) { }
+        finally { _connecting = null; }
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        switch (keyData)
+        {
+            case Keys.Control | Keys.T: CreateNewTab("Untitled.luau"); return true;
+            case Keys.Control | Keys.W: CloseTab(_editorTabs.SelectedIndex); return true;
+            case Keys.Control | Keys.O: OpenFile(); return true;
+            case Keys.Control | Keys.S: SaveCurrentFile(); return true;
+            case Keys.Control | Keys.Shift | Keys.S: SaveCurrentFile(saveAs: true); return true;
+            case Keys.F5: ExecuteScript(); return true;
+            default: return base.ProcessCmdKey(ref msg, keyData);
         }
     }
 
@@ -154,6 +294,7 @@ public class ExecutorPanel : Panel
     {
         var editor = GetCurrentEditor();
         if (editor == null) return;
+        _lineNumberLabel.Padding = new Padding(0, _editorTabs.DisplayRectangle.Top, 7, 0);
 
         int charIndex = editor.GetCharIndexFromPosition(new Point(0, 0));
         int lineNum = editor.GetLineFromCharIndex(charIndex) + 1;
@@ -229,19 +370,21 @@ public class ExecutorPanel : Panel
             HideSelection = false,
             Text = content ?? "-- Standalone Luau\nlocal name: string = \"Vexora\"\nprint(`Hello, {name}!`)\n",
         };
+        var tabPage = new TabPage
+        {
+            Text = fileName,
+            BackColor = Theme.Graphite,
+        };
         editor.TextChanged += (_, _) =>
         {
+            _dirtyTabs.Add(tabPage);
+            _pendingDrafts = true;
             UpdateLineNumbers();
             if (editor.TextLength <= 32000) ApplySyntaxHighlighting(editor);
         };
         editor.SelectionChanged += (_, _) => UpdateLineNumbers();
         editor.VScroll += (_, _) => UpdateLineNumbers();
 
-        var tabPage = new TabPage
-        {
-            Text = fileName,
-            BackColor = Theme.Graphite,
-        };
         editor.Dock = DockStyle.Fill;
         tabPage.Controls.Add(editor);
         _editorTabs.TabPages.Add(tabPage);
@@ -257,7 +400,7 @@ public class ExecutorPanel : Panel
             return;
 
         var tab = _editorTabs.TabPages[index];
-        if (tab.Controls[0] is RichTextBox { Modified: true })
+        if (_dirtyTabs.Contains(tab))
         {
             var result = MessageBox.Show(
                 $"Save changes to {tab.Text}?",
@@ -274,6 +417,10 @@ public class ExecutorPanel : Panel
         }
 
         _editorTabs.TabPages.RemoveAt(index);
+        _lastSaved.Remove(tab);
+        _dirtyTabs.Remove(tab);
+        _pendingDrafts = true;
+        FlushDrafts();
         tab.Dispose();
         if (_editorTabs.TabPages.Count == 0)
         {
@@ -304,10 +451,9 @@ public class ExecutorPanel : Panel
 
         try
         {
-            File.WriteAllText(path, editor.Text);
-            editor.Modified = false;
-            tab.Tag = path;
-            tab.Text = Path.GetFileName(path);
+            SaveFile(tab, editor, path);
+            _pendingDrafts = true;
+            FlushDrafts();
             _console.LogSuccess($"Saved {path}");
             return true;
         }
@@ -316,6 +462,16 @@ public class ExecutorPanel : Panel
             _console.LogError($"Save failed: {ex.Message}");
             return false;
         }
+    }
+
+    private void SaveFile(TabPage tab, RichTextBox editor, string path)
+    {
+        DraftJournal.ReplaceFile(path, Encoding.UTF8.GetBytes(editor.Text));
+        _lastSaved[tab] = editor.Text;
+        _dirtyTabs.Remove(tab);
+        tab.Tag = path;
+        tab.Text = Path.GetFileName(path);
+        editor.Modified = false;
     }
 
     public void OpenFile()
@@ -335,8 +491,10 @@ public class ExecutorPanel : Panel
         {
             if (new FileInfo(path).Length > 1024 * 1024)
                 throw new IOException("Script exceeds the 1 MiB limit.");
-            CreateNewTab(Path.GetFileName(path), File.ReadAllText(path));
+            string text = File.ReadAllText(path);
+            CreateNewTab(Path.GetFileName(path), text);
             _editorTabs.SelectedTab!.Tag = Path.GetFullPath(path);
+            _lastSaved[_editorTabs.SelectedTab] = text;
             _console.LogInfo($"Opened {path}");
             return true;
         }
@@ -349,7 +507,7 @@ public class ExecutorPanel : Panel
 
     public async void ExecuteScript()
     {
-        if (_execution != null || GetCurrentEditor() is not { } editor)
+        if (_connection is not { } connection || _execution != null || GetCurrentEditor() is not { } editor)
             return;
 
         using var execution = new CancellationTokenSource();
@@ -359,7 +517,7 @@ public class ExecutorPanel : Panel
         _console.LogInfo($"Running {_editorTabs.SelectedTab?.Text}");
         try
         {
-            string? error = await HostService.ExecuteScriptAsync(editor.Text, message =>
+            string? error = await connection.ExecuteAsync(editor.Text, message =>
             {
                 if (_console.IsHandleCreated && !_console.IsDisposed)
                     _console.BeginInvoke(() => _console.Log(message));
@@ -369,20 +527,30 @@ public class ExecutorPanel : Panel
             else
                 _console.LogError(error);
         }
-        catch (OperationCanceledException)
+        catch (Exception) when (execution.IsCancellationRequested)
         {
-            _console.LogWarning("Execution stopped.");
+            _connection = null;
+            if (!IsDisposed)
+            {
+                SetConnectionStatus("Disconnected", Theme.MutedSilver);
+                _console.LogWarning("Execution stopped. Select Inject to restart the host.");
+            }
         }
         catch (Exception error)
         {
-            _console.LogError(error.Message);
+            if (connection.HasExited)
+            {
+                _connection = null;
+                if (!IsDisposed) SetConnectionStatus("Error", Theme.ErrorRed);
+            }
+            if (!IsDisposed) _console.LogError(error.Message);
         }
         finally
         {
             _execution = null;
             if (!IsDisposed)
             {
-                _run.Enabled = true;
+                _run.Enabled = _connection != null;
                 _cancel.Enabled = false;
             }
         }

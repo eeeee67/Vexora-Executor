@@ -26,34 +26,42 @@ internal sealed class NamedPipeClient : IDisposable
         await _pipe.WaitForConnectionAsync(token).ConfigureAwait(false);
         if (!GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out uint pid) || pid != expectedPid)
             throw new IOException("Unexpected runtime pipe peer.");
+        var (type, message) = await ReadFrameAsync(token).ConfigureAwait(false);
+        if (type != 4 || message.Length != 0)
+            throw new IOException(type == 3 ? message : "Invalid runtime readiness response.");
     }
 
     public async Task<string?> ExecuteAsync(byte[] source, Action<string> log, CancellationToken token)
     {
-        byte[] header = new byte[8];
+        byte[] header = new byte[4];
         BinaryPrimitives.WriteInt32LittleEndian(header, source.Length);
-        await _pipe.WriteAsync(header.AsMemory(0, 4), token).ConfigureAwait(false);
+        await _pipe.WriteAsync(header, token).ConfigureAwait(false);
         await _pipe.WriteAsync(source, token).ConfigureAwait(false);
 
         while (true)
         {
-            await _pipe.ReadExactlyAsync(header, token).ConfigureAwait(false);
-            int type = BinaryPrimitives.ReadInt32LittleEndian(header);
-            int length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(4));
-            if (length < 0 || length > 65536)
-                throw new IOException("Invalid runtime response length.");
-            byte[] payload = new byte[length];
-            await _pipe.ReadExactlyAsync(payload, token).ConfigureAwait(false);
-            string message = Encoding.UTF8.GetString(payload);
-
+            var (type, message) = await ReadFrameAsync(token).ConfigureAwait(false);
             switch (type)
             {
                 case 1: log(message); break;
-                case 2 when length == 0: return null;
+                case 2 when message.Length == 0: return null;
                 case 3: return message;
                 default: throw new IOException("Invalid runtime response type.");
             }
         }
+    }
+
+    private async Task<(int Type, string Message)> ReadFrameAsync(CancellationToken token)
+    {
+        byte[] header = new byte[8];
+        await _pipe.ReadExactlyAsync(header, token).ConfigureAwait(false);
+        int type = BinaryPrimitives.ReadInt32LittleEndian(header);
+        int length = BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(4));
+        if (length < 0 || length > 65536)
+            throw new IOException("Invalid runtime response length.");
+        byte[] payload = new byte[length];
+        await _pipe.ReadExactlyAsync(payload, token).ConfigureAwait(false);
+        return (type, Encoding.UTF8.GetString(payload));
     }
 
     public void Dispose() => _pipe.Dispose();
