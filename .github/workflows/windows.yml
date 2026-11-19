@@ -16,6 +16,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
+      - name: Enforce private verification
+        if: ${{ github.event.repository.private != true }}
+        shell: pwsh
+        run: throw 'Vexora builds and review packages require a private repository.'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

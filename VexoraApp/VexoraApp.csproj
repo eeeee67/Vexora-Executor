@@ -36,4 +36,36 @@
            Text="Native Release files are missing. Run Build-Release.ps1 from the Vexora workspace to build and stage the host, runtime DLL, and license." />
   </Target>
 
+  <Target Name="CopyVexoraRuntimeNotices" AfterTargets="Publish"
+          Condition="'$(SelfContained)' == 'true' and '$(RuntimeIdentifier)' == 'win-x64'">
+    <ItemGroup>
+      <_VexoraCorePack Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <_VexoraDesktopPack Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.WindowsDesktop.App'" />
+      <_VexoraNotice Include="@(_VexoraCorePack->'%(PackageDirectory)/LICENSE.TXT')" Destination="dotnet-runtime-license.txt" />
+      <_VexoraNotice Include="@(_VexoraCorePack->'%(PackageDirectory)/THIRD-PARTY-NOTICES.TXT')" Destination="dotnet-third-party-notices.txt" />
+      <_VexoraNotice Include="@(_VexoraDesktopPack->'%(PackageDirectory)/LICENSE')" Destination="windowsdesktop-license.txt" />
+    </ItemGroup>
+    <Error Condition="'@(_VexoraNotice->Count())' != '3'" Text="Expected license and notice files from the resolved .NET runtime packs." />
+    <Copy SourceFiles="@(_VexoraNotice)" DestinationFiles="@(_VexoraNotice->'$(PublishDir)Licenses/%(Destination)')" />
+  </Target>
+
+  <!-- Process only the application assembly. Keep the map in the intermediate directory. -->
+  <Target Name="ProtectVexoraAssembly"
+          BeforeTargets="GenerateSingleFileBundle"
+          DependsOnTargets="PrepareForBundle"
+          Condition="'$(VexoraObfuscator)' != '' and '$(Configuration)' == 'Release'">
+    <PropertyGroup>
+      <VexoraProtectionOutput>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/$(IntermediateOutputPath)protected'))</VexoraProtectionOutput>
+    </PropertyGroup>
+    <ItemGroup>
+      <_VexoraBundleAssembly Include="@(FilesToBundle)" Condition="'%(FilesToBundle.RelativePath)' == 'VexoraApp.dll'" />
+    </ItemGroup>
+    <Error Condition="'@(_VexoraBundleAssembly->Count())' != '1'" Text="Expected exactly one VexoraApp.dll in the bundle." />
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)/../scripts/Protect-ManagedAssembly.ps1&quot; -Assembly &quot;@(_VexoraBundleAssembly->'%(FullPath)')&quot; -Output &quot;$(VexoraProtectionOutput)&quot; -Obfuscator &quot;$(VexoraObfuscator)&quot; -FrameworkDirectory &quot;$(VexoraFrameworkDirectory)&quot;" />
+    <ItemGroup>
+      <FilesToBundle Remove="@(_VexoraBundleAssembly)" />
+      <FilesToBundle Include="$(VexoraProtectionOutput)/VexoraApp.dll" RelativePath="VexoraApp.dll" />
+    </ItemGroup>
+  </Target>
+
 </Project>

@@ -1,4 +1,8 @@
-param([string]$Dotnet = 'dotnet')
+param(
+    [string]$Dotnet = 'dotnet',
+    [string]$Obfuscator,
+    [string]$FrameworkDirectory
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $app = Join-Path $root 'VexoraApp'
@@ -8,10 +12,11 @@ $version = $settings.Project.PropertyGroup.Version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a semantic version in Directory.Build.props.' }
 $zip = Join-Path $distribution.FullName "Vexora-v$version-windows-x64.zip"
 $stage = Join-Path $app ("Artifacts/PackageStage-" + [Guid]::NewGuid().ToString('N'))
-& "$app/Publish-Release.ps1" -Dotnet $Dotnet -Output $stage -Zip $zip
+& "$app/Publish-Release.ps1" -Dotnet $Dotnet -Output $stage -Zip $zip -Obfuscator $Obfuscator -FrameworkDirectory $FrameworkDirectory
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {
-    $expected = @('VexoraApp.exe', 'Native/VexoraHost.exe', 'Native/VexoraRuntime.dll', 'Native/Luau-LICENSE.txt')
+    $expected = @('VexoraApp.exe', 'Native/VexoraHost.exe', 'Native/VexoraRuntime.dll', 'Native/Luau-LICENSE.txt',
+        'Licenses/dotnet-runtime-license.txt', 'Licenses/dotnet-third-party-notices.txt', 'Licenses/windowsdesktop-license.txt')
     $actual = @($archive.Entries | Where-Object Name | ForEach-Object { $_.FullName.Replace('\', '/') })
     if (Compare-Object ($expected | Sort-Object) ($actual | Sort-Object)) {
         throw 'Unexpected release ZIP file inventory.'
@@ -33,6 +38,7 @@ $hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
     commit = $revision
     worktreeDirty = [bool](git -C $root status --porcelain)
     target = 'win-x64'
+    obfuscated = [bool]$Obfuscator
     sdk = (& $Dotnet --version)
     luauCommit = 'c87565b8b0db5d5d5bfd2b8b00ad6573e5d06d9f'
     sha256 = $hash
