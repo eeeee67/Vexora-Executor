@@ -48,6 +48,10 @@ do { Start-Sleep -Milliseconds 100; $app.Refresh() }
 until ($app.HasExited -or $app.MainWindowHandle -ne 0 -or $timer.Elapsed.TotalSeconds -ge 15)
 if ($app.HasExited -or $app.MainWindowHandle -eq 0) { throw 'Packaged Vexora did not show a window.' }
 "PASS extracted Release showed a window (PID $($app.Id), $($timer.ElapsedMilliseconds) ms to observation)" | Tee-Object $log -Append
+if (!$app.CloseMainWindow() -or !$app.WaitForExit(5000) -or $app.ExitCode -ne 0) {
+    throw 'Packaged Vexora did not close normally.'
+}
+'PASS extracted Release closed normally with exit code 0' | Tee-Object $log -Append
 $integrity = Join-Path $Reports 'Package-Integrity.txt'
 "ZIP SHA256 $((Get-FileHash $Zip).Hash)" | Set-Content $integrity
 foreach ($file in 'VexoraApp.exe','Native/VexoraHost.exe','Native/VexoraRuntime.dll') {

@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      upload_package:
+        description: Upload the verified x64 ZIP for review
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -33,9 +38,12 @@ jobs:
         run: ./scripts/New-ReleasePackage.ps1
       - uses: actions/upload-artifact@v4
         id: publish-artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_package }}
         continue-on-error: true
         with:
           name: windows-x64-verification
+          retention-days: 1
+          compression-level: 0
           path: |
             VexoraApp/Artifacts/Distribution/
             VexoraApp/Artifacts/CI-Tests.txt
@@ -47,6 +55,8 @@ jobs:
         run: |
           if ($env:ARTIFACT_OUTCOME -eq 'success') {
             'Build, tests, extracted-package check, and artifact upload passed.' >> $env:GITHUB_STEP_SUMMARY
+          } elseif ($env:ARTIFACT_OUTCOME -eq 'skipped' -or !$env:ARTIFACT_OUTCOME) {
+            'Build, tests, and extracted-package check passed. Package upload was not requested.' >> $env:GITHUB_STEP_SUMMARY
           } else {
             Write-Output '::warning::Build and tests passed, but artifact upload failed. See the upload step for details.'
             'Build, tests, and extracted-package check passed. The artifact upload failed. See the upload step for details.' >> $env:GITHUB_STEP_SUMMARY

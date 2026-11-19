@@ -23,6 +23,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Vexora.Tests" />
     <Content Include="Native/bin/Release/VexoraHost.exe;Native/bin/Release/VexoraRuntime.dll;Native/bin/Release/Luau-LICENSE.txt"
              Condition="Exists('Native/bin/Release/VexoraHost.exe') and Exists('Native/bin/Release/VexoraRuntime.dll') and Exists('Native/bin/Release/Luau-LICENSE.txt')"
              Link="Native/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"

@@ -11,12 +11,21 @@ public class LibraryPanel : Panel
     public event Action<string>? ScriptOpenRequested;
     private TreeView _libraryTree = null!;
     private TextBox _searchBox = null!;
-    private ComboBox _categoryFilter = null!;
     private CheckBox _favoritesOnly = null!;
     private Label _statusLabel = null!;
 
-    public LibraryPanel()
+    private readonly SettingsManager _settings;
+    private string LibraryRoot => string.IsNullOrWhiteSpace(_settings.Settings.ScriptLibraryLocation)
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Vexora", "Scripts")
+        : _settings.Settings.ScriptLibraryLocation;
+    private List<string> Favorites => _settings.Settings.LibraryFavorites ??= new();
+    private Dictionary<string, string> Tags => _settings.Settings.LibraryTags ??= new(StringComparer.OrdinalIgnoreCase);
+    private bool _recentOnly;
+    private int _order;
+
+    public LibraryPanel(SettingsManager? settings = null)
     {
+        _settings = settings ?? new SettingsManager();
         BackColor = Theme.Graphite;
         Dock = DockStyle.Fill;
         Padding = new Padding(10);
@@ -46,20 +55,6 @@ public class LibraryPanel : Panel
         };
         _searchBox.TextChanged += (_, _) => FilterLibrary();
 
-        _categoryFilter = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Font = Theme.NavFont,
-            BackColor = Theme.SurfaceHover,
-            ForeColor = Theme.SoftSilver,
-            Size = new Size(120, 28),
-            Location = new Point(220, 16),
-        };
-        _categoryFilter.Items.Add("All Categories");
-        _categoryFilter.Items.Add("General");
-        _categoryFilter.SelectedIndex = 0;
-        _categoryFilter.SelectedIndexChanged += (_, _) => FilterLibrary();
-
         _favoritesOnly = new CheckBox
         {
             Text = "Favorites",
@@ -67,7 +62,7 @@ public class LibraryPanel : Panel
             ForeColor = Theme.SoftSilver,
             BackColor = Theme.Obsidian,
             Size = new Size(80, 24),
-            Location = new Point(350, 19),
+            Location = new Point(221, 19),
         };
         _favoritesOnly.CheckedChanged += (_, _) => FilterLibrary();
 
@@ -80,10 +75,10 @@ public class LibraryPanel : Panel
             FlatAppearance = { BorderSize = 0 },
             Font = Theme.NavFont,
             Size = new Size(70, 28),
-            Location = new Point(440, 16),
+            Location = new Point(312, 16),
             Cursor = Cursors.Hand,
         };
-        btnNew.Click += (_, _) => CreateNewScript();
+        btnNew.Click += (_, _) => HandleFileAction(CreateNewScript);
 
         var btnImport = new Button
         {
@@ -94,10 +89,10 @@ public class LibraryPanel : Panel
             FlatAppearance = { BorderSize = 0 },
             Font = Theme.NavFont,
             Size = new Size(70, 28),
-            Location = new Point(520, 16),
+            Location = new Point(392, 16),
             Cursor = Cursors.Hand,
         };
-        btnImport.Click += (_, _) => ImportScript();
+        btnImport.Click += (_, _) => HandleFileAction(ImportScript);
 
         var btnExport = new Button
         {
@@ -108,13 +103,12 @@ public class LibraryPanel : Panel
             FlatAppearance = { BorderSize = 0 },
             Font = Theme.NavFont,
             Size = new Size(70, 28),
-            Location = new Point(600, 16),
+            Location = new Point(472, 16),
             Cursor = Cursors.Hand,
         };
         btnExport.Click += (_, _) => ExportScript();
 
         toolbar.Controls.Add(_searchBox);
-        toolbar.Controls.Add(_categoryFilter);
         toolbar.Controls.Add(_favoritesOnly);
         toolbar.Controls.Add(btnNew);
         toolbar.Controls.Add(btnImport);
@@ -130,6 +124,7 @@ public class LibraryPanel : Panel
             BorderStyle = BorderStyle.None,
             Indent = 14,
             HideSelection = false,
+            ShowNodeToolTips = true,
         };
         _libraryTree.NodeMouseDoubleClick += (_, e) =>
         {
@@ -163,7 +158,7 @@ public class LibraryPanel : Panel
             Cursor = Cursors.Hand,
             Enabled = false,
         };
-        btnRename.Click += (_, _) => RenameSelectedScript();
+        btnRename.Click += (_, _) => HandleFileAction(RenameSelectedScript);
 
         var btnDelete = new Button
         {
@@ -178,7 +173,7 @@ public class LibraryPanel : Panel
             Cursor = Cursors.Hand,
             Enabled = false,
         };
-        btnDelete.Click += (_, _) => DeleteSelectedScript();
+        btnDelete.Click += (_, _) => HandleFileAction(DeleteSelectedScript);
 
         var btnRefresh = new Button
         {
@@ -200,7 +195,7 @@ public class LibraryPanel : Panel
             Font = Theme.StatusFont,
             ForeColor = Theme.MutedSilver,
             AutoSize = false,
-            Size = new Size(100, 20),
+            Size = new Size(200, 20),
             Location = new Point(260, 10),
             TextAlign = ContentAlignment.MiddleLeft,
         };
@@ -210,9 +205,41 @@ public class LibraryPanel : Panel
         bottomPanel.Controls.Add(btnRefresh);
         bottomPanel.Controls.Add(_statusLabel);
 
+        var menu = new ContextMenuStrip();
+        menu.Items.Add("New folder", null, (_, _) => HandleFileAction(() => ChooseFolder(createOnly: true)));
+        menu.Items.Add("Move to folder", null, (_, _) => HandleFileAction(() => ChooseFolder(createOnly: false)));
+        menu.Items.Add("Preview selected script", null, (_, _) => HandleFileAction(PreviewScript));
+        menu.Items.Add("Duplicate selected script", null, (_, _) => HandleFileAction(() => CopyScript(template: false)));
+        menu.Items.Add("Save selected script as template", null, (_, _) => HandleFileAction(() => CopyScript(template: true)));
+        var sort = new ToolStripMenuItem("Sort scripts");
+        foreach (var (label, order) in new[] { ("Name", 0), ("Recently modified", 1), ("Size", 2) })
+            sort.DropDownItems.Add(label, null, (_, _) => { _order = order; FilterLibrary(); });
+        menu.Items.Add(sort);
+        var recent = new ToolStripMenuItem("Show recently used only") { CheckOnClick = true };
+        recent.CheckedChanged += (_, _) => { _recentOnly = recent.Checked; FilterLibrary(); };
+        menu.Items.Add(recent);
+        menu.Items.Add("Edit tags", null, (_, _) =>
+        {
+            if (_libraryTree.SelectedNode?.Tag is not string path) return;
+            using var dialog = new InputDialog("Script tags", "Comma-separated tags", Tags.GetValueOrDefault(path, ""));
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            Tags[path] = dialog.Result.Trim();
+            _settings.Save();
+            FilterLibrary();
+        });
+        menu.Items.Add("Toggle favorite", null, (_, _) =>
+        {
+            if (_libraryTree.SelectedNode?.Tag is not string path) return;
+            if (Favorites.RemoveAll(item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase)) == 0)
+                Favorites.Add(path);
+            _settings.Save();
+            FilterLibrary();
+        });
+        _libraryTree.ContextMenuStrip = menu;
+        _libraryTree.NodeMouseClick += (_, e) => { if (e.Button == MouseButtons.Right) _libraryTree.SelectedNode = e.Node; };
         _libraryTree.AfterSelect += (_, _) =>
         {
-            bool hasSelection = _libraryTree.SelectedNode != null;
+            bool hasSelection = _libraryTree.SelectedNode?.Tag is string;
             btnRename.Enabled = hasSelection;
             btnDelete.Enabled = hasSelection;
         };
@@ -222,122 +249,127 @@ public class LibraryPanel : Panel
         Controls.Add(bottomPanel);
     }
 
-    private void PopulateLibrary()
+    public void RefreshLibrary() => FilterLibrary();
+
+    private void PreviewScript()
     {
-        _libraryTree.Nodes.Clear();
-
-        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string libDir = Path.Combine(appData, "Vexora", "Scripts");
-        Directory.CreateDirectory(libDir);
-
-        var categories = new[]
-        {
-            ("General",  "•"),
-            ("Combat",   "🗡"),
-            ("Utility",  "🔧"),
-            ("Visuals",  "👁"),
-            ("Player",   "👤"),
-            ("Misc",     "📦"),
-        };
-
-        int totalCount = 0;
-        foreach (var (catName, catIcon) in categories)
-        {
-            var catNode = new TreeNode($"{catIcon}  {catName}")
-            {
-                ForeColor = Theme.ElectricViolet,
-                NodeFont = Theme.NavFontBold,
-            };
-
-            string catDir = Path.Combine(libDir, catName);
-            Directory.CreateDirectory(catDir);
-
-            int catCount = 0;
-            foreach (var file in Directory.GetFiles(catDir, "*.lua").Concat(Directory.GetFiles(catDir, "*.luau")).OrderBy(f => f))
-            {
-                string fileName = Path.GetFileName(file);
-                var scriptNode = new TreeNode($"📄  {fileName}")
-                {
-                    ForeColor = Theme.SoftSilver,
-                    NodeFont = Theme.NavFont,
-                    Tag = file,
-                };
-                catNode.Nodes.Add(scriptNode);
-                catCount++;
-                totalCount++;
-            }
-
-            catNode.Text = $"{catIcon}  {catName}  ({catCount} scripts)";
-            _libraryTree.Nodes.Add(catNode);
-        }
-
-        _libraryTree.ExpandAll();
-        _statusLabel.Text = $"{totalCount} script{(totalCount != 1 ? "s" : "")}";
+        if (_libraryTree.SelectedNode?.Tag is not string path) return;
+        if (new FileInfo(path).Length > 1024 * 1024) throw new IOException("Preview supports files up to 1 MiB.");
+        using var dialog = new Form { Text = Path.GetFileName(path), ClientSize = new Size(550, 370),
+            StartPosition = FormStartPosition.CenterParent };
+        dialog.Controls.Add(new RichTextBox { Dock = DockStyle.Fill, ReadOnly = true, Text = File.ReadAllText(path),
+            BackColor = Theme.Obsidian, ForeColor = Theme.SoftSilver, Font = Theme.EditorFont });
+        dialog.ShowDialog(this);
     }
+
+    private void CopyScript(bool template)
+    {
+        if (_libraryTree.SelectedNode?.Tag is not string path) return;
+        string folder = template ? OpenLibraryFolder("Templates") : Path.GetDirectoryName(path)!;
+        string name = Path.GetFileNameWithoutExtension(path) + (template ? "-template" : "-copy") + Path.GetExtension(path);
+        File.Copy(path, Path.Combine(folder, name), overwrite: false);
+        FilterLibrary();
+    }
+
+    private void HandleFileAction(Action action)
+    {
+        try { action(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            MessageBox.Show(this, error.Message, "Library file operation", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private string OpenLibraryFolder(string name)
+    {
+        string folder = Path.Combine(LibraryRoot, name);
+        if (Directory.Exists(folder) && (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Choose a regular folder within your library.");
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    private void ChooseFolder(bool createOnly)
+    {
+        string? path = _libraryTree.SelectedNode?.Tag as string;
+        if (!createOnly && path is null) return;
+        using var dialog = new InputDialog(createOnly ? "New folder" : "Move script", "Library folder name");
+        if (dialog.ShowDialog(this) != DialogResult.OK || !IsValidScriptName(dialog.Result.Trim())) return;
+        string folder = OpenLibraryFolder(dialog.Result.Trim());
+        if (!createOnly && path != null)
+        {
+            string destination = Path.Combine(folder, Path.GetFileName(path));
+            if (string.Equals(path, destination, StringComparison.OrdinalIgnoreCase)) return;
+            File.Move(path, destination);
+            MoveMetadata(path, destination);
+        }
+        FilterLibrary();
+    }
+
+    private void MoveMetadata(string from, string to)
+    {
+        if (Favorites.RemoveAll(path => string.Equals(path, from, StringComparison.OrdinalIgnoreCase)) > 0)
+            Favorites.Add(to);
+        if (Tags.Remove(from, out string? tags)) Tags[to] = tags;
+        _settings.Save();
+    }
+
+    private void PopulateLibrary() => FilterLibrary();
 
     private void FilterLibrary()
     {
-        string search = _searchBox.Text.ToLowerInvariant();
-        string category = _categoryFilter.SelectedItem?.ToString() ?? "All Categories";
-
+        if (_libraryTree is null || _statusLabel is null) return;
         _libraryTree.Nodes.Clear();
-
-        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        string libDir = Path.Combine(appData, "Vexora", "Scripts");
-        if (!Directory.Exists(libDir)) return;
-
-        var categories = new[]
+        string root = LibraryRoot;
+        var folders = new List<string> { root };
+        int total = 0;
+        try
         {
-            ("General",  "•"),
-            ("Combat",   "🗡"),
-            ("Utility",  "🔧"),
-            ("Visuals",  "👁"),
-            ("Player",   "👤"),
-            ("Misc",     "📦"),
-        };
-
-        int totalCount = 0;
-        foreach (var (catName, catIcon) in categories)
-        {
-            if (category != "All Categories" && catName != category)
-                continue;
-
-            var catNode = new TreeNode($"{catIcon}  {catName}")
+            if (Directory.Exists(root))
+                folders.AddRange(Directory.EnumerateDirectories(root).Where(path =>
+                    (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0));
+            string search = _searchBox.Text;
+            foreach (string folder in folders)
             {
-                ForeColor = Theme.ElectricViolet,
-                NodeFont = Theme.NavFontBold,
-            };
-
-            string catDir = Path.Combine(libDir, catName);
-            if (!Directory.Exists(catDir)) continue;
-
-            int catCount = 0;
-            foreach (var file in Directory.GetFiles(catDir, "*.lua").Concat(Directory.GetFiles(catDir, "*.luau")).OrderBy(f => f))
-            {
-                string fileName = Path.GetFileName(file);
-                if (!string.IsNullOrEmpty(search) && !fileName.ToLowerInvariant().Contains(search))
-                    continue;
-
-                var scriptNode = new TreeNode($"📄  {fileName}")
+                if (!Directory.Exists(folder)) continue;
+                var group = new TreeNode(folder == root ? "Library root" : Path.GetFileName(folder));
+                var candidates = new DirectoryInfo(folder).EnumerateFiles()
+                    .Where(info => (info.Attributes & FileAttributes.ReparsePoint) == 0 &&
+                        (info.Extension.Equals(".lua", StringComparison.OrdinalIgnoreCase) ||
+                         info.Extension.Equals(".luau", StringComparison.OrdinalIgnoreCase)));
+                var ordered = _order switch
                 {
-                    ForeColor = Theme.SoftSilver,
-                    NodeFont = Theme.NavFont,
-                    Tag = file,
+                    1 => candidates.OrderByDescending(info => info.LastWriteTimeUtc),
+                    2 => candidates.OrderByDescending(info => info.Length),
+                    _ => candidates.OrderBy(info => info.Name, StringComparer.OrdinalIgnoreCase),
                 };
-                catNode.Nodes.Add(scriptNode);
-                catCount++;
-                totalCount++;
+                foreach (var info in ordered)
+                {
+                    string file = info.FullName;
+                    bool favorite = Favorites.Contains(file, StringComparer.OrdinalIgnoreCase);
+                    string tags = Tags.GetValueOrDefault(file, "");
+                    if ((_favoritesOnly.Checked && !favorite) ||
+                        (_recentOnly && !(_settings.Settings.RecentDocuments ?? []).Contains(file, StringComparer.OrdinalIgnoreCase)) ||
+                        (!info.Name.Contains(search, StringComparison.OrdinalIgnoreCase) &&
+                         !group.Text.Contains(search, StringComparison.OrdinalIgnoreCase) &&
+                         !tags.Contains(search, StringComparison.OrdinalIgnoreCase))) continue;
+                    group.Nodes.Add(new TreeNode((favorite ? "★  " : "") + info.Name)
+                    {
+                        Tag = file, ToolTipText = $"{info.Length:N0} bytes · modified {info.LastWriteTime:g}\n{tags}",
+                    });
+                    total++;
+                }
+                if (group.Nodes.Count > 0 || (search.Length == 0 && !_favoritesOnly.Checked && !_recentOnly))
+                    _libraryTree.Nodes.Add(group);
             }
-
-            if (catNode.Nodes.Count > 0)
-            {
-                catNode.Text = $"{catIcon}  {catName}  ({catCount} scripts)";
-                _libraryTree.Nodes.Add(catNode);
-            }
+            _libraryTree.ExpandAll();
+            _statusLabel.Text = $"{total} scripts";
         }
-
-        _libraryTree.ExpandAll();
-        _statusLabel.Text = $"{totalCount} script{(totalCount != 1 ? "s" : "")}";
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _statusLabel.Text = "Library unavailable";
+            _statusLabel.AccessibleDescription = error.Message;
+        }
     }
 
     private void OnScriptSelected()
@@ -358,9 +390,7 @@ public class LibraryPanel : Panel
             if (!name.EndsWith(".lua") && !name.EndsWith(".luau"))
                 name += ".lua";
 
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string libDir = Path.Combine(appData, "Vexora", "Scripts", "General");
-            Directory.CreateDirectory(libDir);
+            string libDir = OpenLibraryFolder("General");
             string fullPath = Path.Combine(libDir, name);
 
             if (File.Exists(fullPath))
@@ -397,13 +427,14 @@ public class LibraryPanel : Panel
             }
 
             File.Move(oldPath, newPath);
+            MoveMetadata(oldPath, newPath);
             PopulateLibrary();
         }
     }
 
     private static bool IsValidScriptName(string name)
     {
-        if (name is not "." and not ".." && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+        if (name.Length > 0 && !name.EndsWith('.') && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
             return true;
 
         MessageBox.Show("Enter a filename without a directory.", "Vexora",
@@ -439,13 +470,13 @@ public class LibraryPanel : Panel
         };
         if (dlg.ShowDialog() == DialogResult.OK)
         {
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string libDir = Path.Combine(appData, "Vexora", "Scripts", "General");
-            Directory.CreateDirectory(libDir);
+            string libDir = OpenLibraryFolder("General");
 
             foreach (string srcFile in dlg.FileNames)
             {
                 string fileName = Path.GetFileName(srcFile);
+                if (!new[] { ".lua", ".luau" }.Contains(Path.GetExtension(fileName), StringComparer.OrdinalIgnoreCase))
+                    continue;
                 string destPath = Path.Combine(libDir, fileName);
 
                 if (File.Exists(destPath))
@@ -496,7 +527,9 @@ public class InputDialog : Form
     public InputDialog(string title, string prompt, string defaultValue = "")
     {
         Text = title;
-        Size = new Size(400, 150);
+        ClientSize = new Size(400, 148);
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Theme.Obsidian;
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;

@@ -26,3 +26,7 @@
 *.safetensors
 *.user
 /VexoraApp/.gitignore
+
+# Local One EXE deployment receipts, packages, and staged dependency license.
+/outputs/one-exe/
+/VexoraApp/Native/Luau-LICENSE.txt

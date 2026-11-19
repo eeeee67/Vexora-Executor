@@ -5,8 +5,8 @@ namespace VexoraApp;
 
 public class MainWindow : Form
 {
-    private static readonly string[] SectionKeys = ["Executor", "Library", "Logs", "Settings", "Themes", "About"];
-    private static readonly string[] SectionNames = ["Script workspace", "Script library", "Logs", "Settings", "Themes", "About"];
+    private static readonly string[] SectionKeys = ["Dashboard", "Executor", "Library", "Workspace", "Logs", "Diagnostics", "Tools", "Settings", "About", "Themes"];
+    private static readonly string[] SectionNames = ["Dashboard", "Script editor", "Script library", "Workspace", "Console", "Diagnostics", "Development tools", "Settings", "About", "Themes"];
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam);
 
@@ -33,7 +33,7 @@ public class MainWindow : Form
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Text = "Vexora";
-        MinimumSize = new Size(900, 600);
+        MinimumSize = new Size(780, 440);
         BackColor = Theme.Obsidian;
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.None;
@@ -43,10 +43,14 @@ public class MainWindow : Form
         Size = new Size((int)Math.Clamp(_settings.Settings.WindowWidth, 900, 2560),
             (int)Math.Clamp(_settings.Settings.WindowHeight, 600, 1440));
 
-        _console = new ConsolePanel { Dock = DockStyle.Bottom, Height = 142 };
+        _console = new ConsolePanel { Dock = DockStyle.Bottom, Height = Math.Clamp(_settings.Settings.OutputHeight, 90, 260) };
         _editor = new ExecutorPanel(_console, recoveryDirectory);
         _editor.ApplySettings(_settings.Settings);
+        _editor.RestoreRecent(_settings.Settings.RecentDocuments ?? []);
+        _editor.RecentChanged += paths => _settings.Settings.RecentDocuments = paths.ToList();
+        _console.ApplyPreferences(_settings.Settings);
         _sections.Add("Executor", _editor);
+        _content.Controls.Add(_editor);
         var workspace = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12) };
         var sectionHeader = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Theme.Obsidian };
         var jump = ChromeButton("Jump to…", "Jump to a section", OpenNavigationMenu);
@@ -56,8 +60,33 @@ public class MainWindow : Form
         _tips.SetToolTip(jump, "Jump to a section (Ctrl+K)");
         sectionHeader.Controls.Add(_sectionTitle);
         sectionHeader.Controls.Add(jump);
+        var diagnostics = new DiagnosticsPanel(_editor, _console, () => ShowSection("Executor"))
+            { Dock = DockStyle.Right, Width = 292, Visible = false };
+        var toggleDiagnostics = ChromeButton("Diagnostics", "Show or hide diagnostics", () => diagnostics.Visible = !diagnostics.Visible);
+        toggleDiagnostics.Width = 112;
+        _tips.SetToolTip(toggleDiagnostics, "Inspect the runtime, host and last operation");
+        sectionHeader.Controls.Add(toggleDiagnostics);
+        var splitter = new Splitter { Dock = DockStyle.Bottom, Height = 5, MinSize = 70, MinExtra = 210,
+            BackColor = Theme.SurfaceBorder };
+        var status = new Label { Dock = DockStyle.Bottom, Height = 25, Font = Theme.StatusFont,
+            ForeColor = Theme.MutedSilver, BackColor = Theme.Graphite, TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(8, 0, 0, 0), AutoEllipsis = true };
+        var refresh = new System.Windows.Forms.Timer { Interval = 750 };
+        void RefreshWorkspaceStatus()
+        {
+            status.Text = $"{_editor.ConnectionStatus}   ·   {_editor.ActiveDocument}   ·   {_editor.LastOperation}";
+            if (diagnostics.Visible) diagnostics.RefreshDetails();
+        }
+        refresh.Tick += (_, _) => RefreshWorkspaceStatus();
+        _editor.OperationChanged += RefreshWorkspaceStatus;
+        RefreshWorkspaceStatus();
+        refresh.Start();
+        Disposed += (_, _) => refresh.Dispose();
         workspace.Controls.Add(_content);
+        workspace.Controls.Add(diagnostics);
+        workspace.Controls.Add(splitter);
         workspace.Controls.Add(_console);
+        workspace.Controls.Add(status);
         workspace.Controls.Add(sectionHeader);
         Controls.Add(workspace);
         BuildSidebar();
@@ -71,6 +100,9 @@ public class MainWindow : Form
             TextAlign = ContentAlignment.MiddleLeft,
         };
         var mark = new PictureBox { Location = new Point(14, 6), Size = new Size(33, 33) };
+        var version = new Label { Text = $"v{typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}  /  Standalone Luau",
+            Left = 168, Top = 15, AutoSize = true, ForeColor = Theme.MutedSilver, Font = Theme.StatusFont };
+        brand.Width = 111;
         mark.Paint += (_, e) => Theme.DrawVLogo(e.Graphics, mark.ClientRectangle, Theme.ElectricViolet, Theme.CyanGlow, 2.5f);
         foreach (Control drag in new Control[] { header, brand, mark })
         {
@@ -91,13 +123,16 @@ public class MainWindow : Form
         close.FlatAppearance.MouseOverBackColor = Color.FromArgb(151, 34, 57);
         _maximize = ChromeButton("□", "Maximize or restore", ToggleMaximize);
         var minimize = ChromeButton("—", "Minimize", () => WindowState = FormWindowState.Minimized);
-        header.Controls.AddRange([mark, brand, minimize, _maximize, close]);
+        var settingsShortcut = ChromeButton("⚙", "Open settings", () => ShowSection("Settings"));
+        _tips.SetToolTip(settingsShortcut, "Open settings");
+        header.Controls.AddRange([mark, brand, version, settingsShortcut, minimize, _maximize, close]);
         Controls.Add(header);
         Resize += (_, _) => _maximize.Text = WindowState == FormWindowState.Maximized ? "❐" : "□";
         FormClosing += (_, _) =>
         {
             _editor.FlushDrafts();
             _editor.CancelExecution();
+            _settings.Settings.OutputHeight = _console.Height * 96 / DeviceDpi;
             var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
             if (bounds.Width > 0 && bounds.Height > 0)
             {
@@ -106,7 +141,7 @@ public class MainWindow : Form
             }
             _settings.Save();
         };
-        ShowSection("Executor");
+        ShowSection("Dashboard");
         ResumeLayout(true);
         _console.LogInfo("Standalone Luau workspace ready.");
     }
@@ -146,11 +181,11 @@ public class MainWindow : Form
             var button = new Button
             {
                 Tag = key, AccessibleName = SectionNames[i],
-                Dock = DockStyle.Top, Height = 43, Font = Theme.NavFont, AutoEllipsis = true,
+                Dock = DockStyle.Top, Height = 34, Font = Theme.NavFont, AutoEllipsis = true,
                 FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
                 FlatAppearance = { BorderSize = 0, MouseOverBackColor = Theme.SurfaceHover },
             };
-            _tips.SetToolTip(button, $"{SectionNames[i]} (Ctrl+{i + 1})");
+            _tips.SetToolTip(button, i < 9 ? $"{SectionNames[i]} (Ctrl+{i + 1})" : SectionNames[i]);
             button.Click += (_, _) => ShowSection(key);
             button.Paint += (_, e) =>
             {
@@ -172,7 +207,8 @@ public class MainWindow : Form
             var icon = key switch
             {
                 "Executor" => "▷", "Library" => "▤", "Settings" => "⚙",
-                "Themes" => "◈", "Logs" => "☷", _ => "ⓘ",
+                "Themes" => "◈", "Logs" => "☷", "Dashboard" => "⌂", "Workspace" => "▱",
+                "Diagnostics" => "◇", "Tools" => "⌘", _ => "ⓘ",
             };
             var name = button.AccessibleName;
             button.Text = _collapsed ? icon : $"  {icon}   {name}";
@@ -196,6 +232,8 @@ public class MainWindow : Form
                 "Settings" => BuildSettings(),
                 "Themes" => new ThemesPanel(),
                 "Logs" => new LogsPanel(_console),
+                "Dashboard" or "Workspace" or "Tools" => new WorkspaceOverview(_editor, _settings, _console, section, ShowSection),
+                "Diagnostics" => new DiagnosticsPanel(_editor, _console, () => ShowSection("Executor")),
                 _ => new AboutPanel(),
             };
             panel.Dock = DockStyle.Fill;
@@ -218,7 +256,7 @@ public class MainWindow : Form
         for (int i = 0; i < SectionKeys.Length; i++)
         {
             string key = SectionKeys[i];
-            var item = new ToolStripMenuItem(SectionNames[i]) { ShortcutKeyDisplayString = $"Ctrl+{i + 1}" };
+            var item = new ToolStripMenuItem(SectionNames[i]) { ShortcutKeyDisplayString = i < 9 ? $"Ctrl+{i + 1}" : "" };
             item.Click += (_, _) => ShowSection(key);
             menu.Items.Add(item);
         }
@@ -228,13 +266,16 @@ public class MainWindow : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == Keys.F1) { ShowSection("About"); return true; }
+        if (keyData == (Keys.Control | Keys.N)) { ShowSection("Executor"); _editor.NewScript(); return true; }
+        if (keyData == (Keys.Control | Keys.O)) { ShowSection("Executor"); _editor.OpenFile(); return true; }
         if (keyData == (Keys.Control | Keys.K))
         {
             OpenNavigationMenu();
             return true;
         }
         int index = (int)(keyData & Keys.KeyCode) - (int)Keys.D1;
-        if ((keyData & Keys.Modifiers) == Keys.Control && index >= 0 && index < SectionKeys.Length)
+        if ((keyData & Keys.Modifiers) == Keys.Control && index >= 0 && index < 9)
         {
             ShowSection(SectionKeys[index]);
             return true;
@@ -250,7 +291,7 @@ public class MainWindow : Form
 
     private LibraryPanel BuildLibrary()
     {
-        var library = new LibraryPanel();
+        var library = new LibraryPanel(_settings);
         library.ScriptOpenRequested += path =>
         {
             if (_editor.LoadScript(path)) ShowSection("Executor");
@@ -261,7 +302,22 @@ public class MainWindow : Form
     private SettingsPanel BuildSettings()
     {
         var panel = new SettingsPanel(_settings);
-        panel.SettingsChanged += () => _editor.ApplySettings(_settings.Settings);
+        panel.SettingsChanged += () =>
+        {
+            _editor.ApplySettings(_settings.Settings);
+            _console.ApplyPreferences(_settings.Settings);
+        };
+        panel.LayoutReset += () =>
+        {
+            WindowState = FormWindowState.Normal;
+            Size = new Size(LogicalToDeviceUnits(1200), LogicalToDeviceUnits(800));
+            _console.Height = LogicalToDeviceUnits(142);
+        };
+        panel.LibraryLocationChanged += () =>
+        {
+            if (_sections.TryGetValue("Library", out var library))
+                ((LibraryPanel)library).RefreshLibrary();
+        };
         return panel;
     }
 

@@ -52,8 +52,10 @@ int Run(HMODULE runtime)
         GetProcAddress(runtime, "VexoraRuntime_SetLogCallback"));
     const auto execute = reinterpret_cast<decltype(&VexoraRuntime_ExecuteScript)>(
         GetProcAddress(runtime, "VexoraRuntime_ExecuteScript"));
+    const auto validate = reinterpret_cast<decltype(&VexoraRuntime_ValidateSyntax)>(
+        GetProcAddress(runtime, "VexoraRuntime_ValidateSyntax"));
 
-    if (!initialize || !shutdown || !setLog || !execute || initialize() != 0)
+    if (!initialize || !shutdown || !setLog || !execute || !validate || initialize() != 0)
         return Send(3, "Runtime initialization failed") ? 0 : 1;
 
     setLog(Log);
@@ -63,6 +65,8 @@ int Run(HMODULE runtime)
     uint32_t size = 0;
     while (status == 0 && Transfer(&size, sizeof(size), false))
     {
+        const bool syntaxOnly = (size & 0x80000000u) != 0;
+        size &= 0x7fffffffu;
         if (size > 1024 * 1024)
         {
             status = 1;
@@ -75,9 +79,10 @@ int Run(HMODULE runtime)
             break;
         }
         char error[4096]{};
-        const int result = source.find('\0') == std::string::npos
-            ? execute(source.c_str(), "=Script", error, sizeof(error))
-            : 1;
+        int result = 1;
+        if (source.find('\0') == std::string::npos)
+            result = syntaxOnly ? validate(source.c_str(), error, sizeof(error))
+                                : execute(source.c_str(), "=Script", error, sizeof(error));
         if (!Send(result ? 3 : 2, result ? (*error ? error : "Invalid script source") : ""))
             status = 1;
     }

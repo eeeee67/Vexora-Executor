@@ -31,10 +31,10 @@ internal sealed class NamedPipeClient : IDisposable
             throw new IOException(type == 3 ? message : "Invalid runtime readiness response.");
     }
 
-    public async Task<string?> ExecuteAsync(byte[] source, Action<string> log, CancellationToken token)
+    public async Task<string?> ExecuteAsync(byte[] source, Action<string> log, CancellationToken token, bool validate = false)
     {
         byte[] header = new byte[4];
-        BinaryPrimitives.WriteInt32LittleEndian(header, source.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)source.Length | (validate ? 0x80000000u : 0));
         await _pipe.WriteAsync(header, token).ConfigureAwait(false);
         await _pipe.WriteAsync(source, token).ConfigureAwait(false);
 
