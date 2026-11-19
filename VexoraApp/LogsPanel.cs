@@ -51,7 +51,7 @@ public class LogsPanel : Panel
             Location = new Point(10, 6),
             Cursor = Cursors.Hand,
         };
-        btnClear.Click += (_, _) => _logView.Clear();
+        btnClear.Click += (_, _) => _console.ClearOutput();
 
         var btnExport = new Button
         {
@@ -94,6 +94,14 @@ public class LogsPanel : Panel
         Controls.Add(toolbar);
         Controls.Add(title);
         Controls.Add(_statusLabel);
+        _console.OutputChanged += UpdateFromConsole;
+        VisibleChanged += (_, _) => UpdateFromConsole();
+        Disposed += (_, _) => _console.OutputChanged -= UpdateFromConsole;
+    }
+
+    private void UpdateFromConsole()
+    {
+        if (Visible) _logView.Text = _console.OutputText;
     }
 
     public void AddLogEntry(string message, string level = "INFO")

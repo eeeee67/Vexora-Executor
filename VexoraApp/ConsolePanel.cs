@@ -1,168 +1,158 @@
-using System;
-using System.Drawing;
-using System.Windows.Forms;
-
 namespace VexoraApp;
 
 public class ConsolePanel : Panel
 {
-    private RichTextBox _output = null!;
-    private Panel _toolbar = null!;
-    private Button _btnClear = null!;
-    private Button _btnCopy = null!;
-    private Button _btnExport = null!;
+    private readonly Queue<(string Text, string Level, Color Color)> _entries = new();
+    private readonly RichTextBox _output = new()
+    {
+        Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, ReadOnly = true, HideSelection = false,
+        BackColor = Theme.Obsidian, ForeColor = Theme.SoftSilver, Font = Theme.ConsoleFont,
+    };
+    private readonly TextBox _search = new() { PlaceholderText = "Filter output", AccessibleName = "Filter output" };
+    private readonly ComboBox _severity = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90, AccessibleName = "Output severity" };
+    private readonly CheckBox _follow = new() { Text = "Follow", Checked = true, AutoSize = true, ForeColor = Theme.SoftSilver };
+    private int _characters;
+    private int _messageCount = 2000;
+    [System.ComponentModel.DefaultValue(true)]
+    internal bool ShowTimestamps { get; set; } = true;
+    public string OutputText => _output.Text;
+    internal event Action? OutputChanged;
+
+    internal void ApplyPreferences(AppSettings settings)
+    {
+        ShowTimestamps = settings.OutputTimestamps;
+        _follow.Checked = settings.FollowOutput;
+        _messageCount = Math.Clamp(settings.RetainedOutputMessages, 100, 2000);
+        if (TrimOutput()) RenderOutput();
+    }
 
     public ConsolePanel()
     {
         BackColor = Theme.Obsidian;
-        Padding = new Padding(0);
-        BuildUI();
+        var toolbar = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Theme.Graphite, Padding = new Padding(5, 3, 4, 0) };
+        var group = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, WrapContents = false };
+        void ButtonFor(string text, Action action)
+        {
+            var button = new Button { Text = text, AutoSize = true, Size = new Size(56, 25), Margin = new Padding(3, 0, 0, 0),
+                FlatStyle = FlatStyle.Flat, FlatAppearance = { BorderSize = 0 }, BackColor = Theme.SurfaceHover,
+                ForeColor = Theme.SoftSilver, Font = Theme.StatusFont };
+            button.Click += (_, _) => action();
+            group.Controls.Add(button);
+        }
+        _severity.Items.AddRange(["All levels", "Error", "Warning", "Success", "Info", "Script"]);
+        _severity.SelectedIndex = 0;
+        _severity.SelectedIndexChanged += (_, _) => RenderOutput();
+        _search.TextChanged += (_, _) => RenderOutput();
+        _follow.CheckedChanged += (_, _) => FollowOutput();
+        group.Controls.Add(_severity);
+        group.Controls.Add(_follow);
+        ButtonFor("Clear", ClearOutput);
+        ButtonFor("Copy selected", () => Copy(_output.SelectedText));
+        ButtonFor("Copy all", () => Copy(RetainedText()));
+        ButtonFor("Export log", ExportLog);
+        _search.Dock = DockStyle.Fill;
+        _search.BackColor = Theme.SurfaceHover;
+        _search.ForeColor = Theme.SoftSilver;
+        toolbar.Controls.Add(_search);
+        toolbar.Controls.Add(group);
+        Controls.Add(_output);
+        Controls.Add(toolbar);
     }
 
-    private void BuildUI()
+    internal void ClearOutput()
     {
-        _toolbar = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 30,
-            BackColor = Theme.Graphite,
-        };
-
-        var consoleLabel = new Label
-        {
-            Text = "Console / Output",
-            Font = Theme.StatusFont,
-            ForeColor = Theme.SoftSilver,
-            AutoSize = false,
-            Size = new Size(100, 20),
-            Location = new Point(8, 5),
-        };
-
-        _btnClear = new Button
-        {
-            Text = "Clear",
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Theme.SoftSilver,
-            BackColor = Theme.SurfaceHover,
-            FlatAppearance = { BorderSize = 0 },
-            Font = Theme.StatusFont,
-            Size = new Size(60, 22),
-            Location = new Point(Width - 224, 4),
-            Cursor = Cursors.Hand,
-        };
-        _btnClear.Click += (_, _) => _output.Clear();
-
-        _btnCopy = new Button
-        {
-            Text = "Copy",
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Theme.SoftSilver,
-            BackColor = Theme.SurfaceHover,
-            FlatAppearance = { BorderSize = 0 },
-            Font = Theme.StatusFont,
-            Size = new Size(60, 22),
-            Location = new Point(Width - 156, 4),
-            Cursor = Cursors.Hand,
-        };
-        _btnCopy.Click += (_, _) =>
-        {
-            if (_output.TextLength > 0)
-                Clipboard.SetText(_output.Text);
-        };
-
-        _btnExport = new Button
-        {
-            Text = "Export Log",
-            FlatStyle = FlatStyle.Flat,
-            ForeColor = Theme.CyanAccent,
-            BackColor = Theme.SurfaceHover,
-            FlatAppearance = { BorderSize = 0 },
-            Font = Theme.StatusFont,
-            Size = new Size(80, 22),
-            Location = new Point(Width - 88, 4),
-            Cursor = Cursors.Hand,
-        };
-        _btnExport.Click += (_, _) => ExportLog();
-
-        _toolbar.Controls.Add(consoleLabel);
-        var actions = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Right, AutoSize = true, WrapContents = false,
-            FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 1, 4, 0),
-        };
-        actions.Controls.AddRange([_btnClear, _btnCopy, _btnExport]);
-        _toolbar.Controls.Add(actions);
-
-        _output = new RichTextBox
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Theme.Obsidian,
-            ForeColor = Theme.SoftSilver,
-            Font = Theme.ConsoleFont,
-            BorderStyle = BorderStyle.None,
-            ReadOnly = true,
-            HideSelection = false,
-        };
-
-        Controls.Add(_output);
-        Controls.Add(_toolbar);
-
+        _entries.Clear();
+        _characters = 0;
+        RenderOutput();
     }
 
     public void Log(string message, Color? color = null)
     {
         if (_output.InvokeRequired)
         {
-            _output.Invoke(new Action(() => Log(message, color)));
+            _output.BeginInvoke(() => Log(message, color));
             return;
         }
 
-        _output.SelectionStart = _output.TextLength;
-        _output.SelectionLength = 0;
-        _output.SelectionColor = color ?? Theme.SoftSilver;
-        _output.AppendText($"[{DateTime.Now:HH:mm:ss}] {message}\n");
+        var level = color == Theme.ErrorRed ? "Error" : color == Theme.WarningAmber ? "Warning"
+            : color == Theme.SuccessGreen ? "Success" : color == Theme.CyanAccent ? "Info" : "Script";
+        const int messageLimit = 65536;
+        string body = message.Length > messageLimit ? message[..messageLimit] + " [truncated]" : message;
+        string line = ShowTimestamps ? $"[{DateTime.Now:HH:mm:ss}] {body}\n" : body + "\n";
+        var item = (line, level, color ?? Theme.SoftSilver);
+        _entries.Enqueue(item);
+        _characters += line.Length;
+        if (TrimOutput()) RenderOutput();
+        else if (Matches(item))
+        {
+            Append(item);
+            FollowOutput();
+            OutputChanged?.Invoke();
+        }
+    }
+
+    private bool TrimOutput()
+    {
+        if (_entries.Count <= _messageCount && _characters <= 512 * 1024) return false;
+        while (_entries.Count > _messageCount * 9 / 10 || _characters > 460 * 1024)
+            _characters -= _entries.Dequeue().Text.Length;
+        return true;
+    }
+
+    private bool Matches((string Text, string Level, Color Color) entry) =>
+        (_severity.SelectedIndex == 0 || (string?)_severity.SelectedItem == entry.Level) &&
+        entry.Text.Contains(_search.Text, StringComparison.OrdinalIgnoreCase);
+
+    private void RenderOutput()
+    {
+        _output.Clear();
+        foreach (var entry in _entries)
+            if (Matches(entry)) Append(entry);
+        FollowOutput();
+        OutputChanged?.Invoke();
+    }
+
+    private void Append((string Text, string Level, Color Color) item)
+    {
+        int start = _output.SelectionStart, length = _output.SelectionLength;
+        _output.Select(_output.TextLength, 0);
+        _output.SelectionColor = item.Color;
+        _output.AppendText(item.Text);
+        if (!_follow.Checked) _output.Select(start, length);
+    }
+
+    private void FollowOutput()
+    {
+        if (!_follow.Checked) return;
+        _output.Select(_output.TextLength, 0);
         _output.ScrollToCaret();
     }
 
-    public void LogError(string message)
-    {
-        Log(message, Theme.ErrorRed);
-    }
+    private string RetainedText() => string.Concat(_entries.Select(entry => entry.Text));
+    public void LogError(string message) => Log(message, Theme.ErrorRed);
+    public void LogSuccess(string message) => Log(message, Theme.SuccessGreen);
+    public void LogWarning(string message) => Log(message, Theme.WarningAmber);
+    public void LogInfo(string message) => Log(message, Theme.CyanAccent);
 
-    public void LogSuccess(string message)
+    private void Copy(string text)
     {
-        Log(message, Theme.SuccessGreen);
-    }
-
-    public void LogWarning(string message)
-    {
-        Log(message, Theme.WarningAmber);
-    }
-
-    public void LogInfo(string message)
-    {
-        Log(message, Theme.CyanAccent);
+        try { if (text.Length > 0) Clipboard.SetText(text); }
+        catch (System.Runtime.InteropServices.ExternalException) { LogError("Clipboard is currently unavailable."); }
     }
 
     private void ExportLog()
     {
-        using var dlg = new SaveFileDialog
+        using var dialog = new SaveFileDialog { Filter = "Text files (*.txt)|*.txt",
+            FileName = "vexora-output.txt", Title = "Export retained output" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
         {
-            Filter = "Text files (*.txt)|*.txt|All files (*.*)|*.*",
-            Title = "Export Console Log",
-            FileName = $"vexora-console-{DateTime.Now:yyyyMMdd-HHmmss}.txt",
-        };
-        if (dlg.ShowDialog() == DialogResult.OK)
+            File.WriteAllText(dialog.FileName, RetainedText());
+            LogSuccess("Output exported.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            try
-            {
-                System.IO.File.WriteAllText(dlg.FileName, _output.Text);
-                LogSuccess($"[Console] Log exported: {dlg.FileName}");
-            }
-            catch (Exception ex)
-            {
-                LogError($"[Console] Failed to export: {ex.Message}");
-            }
+            LogError($"Output export failed: {error.Message}");
         }
     }
 }
