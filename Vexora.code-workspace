@@ -1,0 +1,22 @@
+{
+  "folders": [
+    { "name": "VexoraApp", "path": "VexoraApp" }
+  ],
+  "settings": {
+    "dotnet.defaultSolution": "Vexora.slnx",
+    "cmake.sourceDirectory": "${workspaceFolder:VexoraApp}/Native",
+    "git.openRepositoryInParentFolders": "always",
+    "files.watcherExclude": {
+      "**/bin/**": true,
+      "**/obj/**": true,
+      "**/Artifacts/**": true,
+      "**/Native/Dependencies/**": true
+    },
+    "search.exclude": {
+      "**/bin": true,
+      "**/obj": true,
+      "**/Artifacts": true,
+      "**/Native/Dependencies": true
+    }
+  }
+}

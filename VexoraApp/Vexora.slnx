@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="VexoraApp.csproj" />
+  <Project Path="Tests/Vexora.Tests.csproj" />
+</Solution>
