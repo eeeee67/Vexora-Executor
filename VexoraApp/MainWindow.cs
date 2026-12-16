@@ -40,6 +40,7 @@ public class MainWindow : Form
         DoubleBuffered = true;
 
         _settings.Load();
+        Theme.ApplyPreset(_settings.Settings.Theme, recolor: false);
         Size = new Size((int)Math.Clamp(_settings.Settings.WindowWidth, 900, 2560),
             (int)Math.Clamp(_settings.Settings.WindowHeight, 600, 1440));
 
@@ -53,17 +54,34 @@ public class MainWindow : Form
         _content.Controls.Add(_editor);
         var workspace = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12) };
         var sectionHeader = new Panel { Dock = DockStyle.Top, Height = 52, BackColor = Theme.Obsidian };
-        var jump = ChromeButton("Jump to…", "Jump to a section", OpenNavigationMenu);
-        jump.Width = 108;
-        jump.BackColor = Theme.SurfaceHover;
-        jump.Font = Theme.NavFont;
+        sectionHeader.Paint += (_, e) =>
+        {
+            using var backdrop = new LinearGradientBrush(sectionHeader.ClientRectangle,
+                Color.FromArgb(19, 21, 31), Theme.Obsidian, LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(backdrop, sectionHeader.ClientRectangle);
+            using var accent = new LinearGradientBrush(new Rectangle(0, sectionHeader.Height - 2, Math.Max(1, sectionHeader.Width), 2),
+                Theme.CyanGlow, Theme.ElectricViolet, LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(accent, 0, sectionHeader.Height - 2, sectionHeader.Width, 2);
+        };
+        var jump = new NeonButton
+        {
+            Text = "Jump to…", AccessibleName = "Jump to a section", Dock = DockStyle.Right, Width = 108,
+            Height = 32, Font = Theme.NavFont, BackColor = Theme.SurfaceHover, ForeColor = Theme.SoftSilver,
+            CornerRadius = 8, Margin = new Padding(0),
+        };
+        jump.Click += (_, _) => OpenNavigationMenu();
         _tips.SetToolTip(jump, "Jump to a section (Ctrl+K)");
         sectionHeader.Controls.Add(_sectionTitle);
         sectionHeader.Controls.Add(jump);
         var diagnostics = new DiagnosticsPanel(_editor, _console, () => ShowSection("Executor"))
             { Dock = DockStyle.Right, Width = 292, Visible = false };
-        var toggleDiagnostics = ChromeButton("Diagnostics", "Show or hide diagnostics", () => diagnostics.Visible = !diagnostics.Visible);
-        toggleDiagnostics.Width = 112;
+        var toggleDiagnostics = new NeonButton
+        {
+            Text = "Diagnostics", AccessibleName = "Show or hide diagnostics", Dock = DockStyle.Right, Width = 112,
+            Height = 32, Font = Theme.NavFont, BackColor = Theme.SurfaceHover, ForeColor = Theme.SoftSilver,
+            CornerRadius = 8, Margin = new Padding(0),
+        };
+        toggleDiagnostics.Click += (_, _) => diagnostics.Visible = !diagnostics.Visible;
         _tips.SetToolTip(toggleDiagnostics, "Inspect the runtime, host and last operation");
         sectionHeader.Controls.Add(toggleDiagnostics);
         var splitter = new Splitter { Dock = DockStyle.Bottom, Height = 5, MinSize = 70, MinExtra = 210,
@@ -115,7 +133,12 @@ public class MainWindow : Form
         }
         header.Paint += (_, e) =>
         {
-            using var accent = new LinearGradientBrush(header.ClientRectangle,
+            using var backdrop = new LinearGradientBrush(header.ClientRectangle,
+                Color.FromArgb(17, 19, 28), Theme.Obsidian, LinearGradientMode.Vertical);
+            e.Graphics.FillRectangle(backdrop, header.ClientRectangle);
+            VexoraVisual.DrawGlow(e.Graphics, new Point(54, header.Height / 2), 90, Theme.ElectricViolet, 26);
+            VexoraVisual.DrawGlow(e.Graphics, new Point(180, header.Height / 2), 80, Theme.CyanGlow, 18);
+            using var accent = new LinearGradientBrush(new Rectangle(0, header.Height - 2, Math.Max(1, header.Width), 2),
                 Theme.CyanGlow, Theme.ElectricViolet, LinearGradientMode.Horizontal);
             e.Graphics.FillRectangle(accent, 0, header.Height - 2, header.Width, 2);
         };
@@ -142,8 +165,16 @@ public class MainWindow : Form
             _settings.Save();
         };
         ShowSection("Dashboard");
+        Theme.ThemeChanged += HandleThemeChanged;
         ResumeLayout(true);
         _console.LogInfo("Standalone Luau workspace ready.");
+    }
+
+    private void HandleThemeChanged()
+    {
+        if (_settings.Settings.Theme == Theme.CurrentKey) return;
+        _settings.Settings.Theme = Theme.CurrentKey;
+        _settings.Save();
     }
 
     private static Button ChromeButton(string symbol, string name, Action action)
@@ -161,6 +192,15 @@ public class MainWindow : Form
     private void BuildSidebar()
     {
         _sidebar.Padding = new Padding(8, 10, 8, 8);
+        _sidebar.Paint += (_, e) =>
+        {
+            using var backdrop = new LinearGradientBrush(_sidebar.ClientRectangle,
+                Color.FromArgb(22, 25, 34), Color.FromArgb(12, 13, 20), LinearGradientMode.Vertical);
+            e.Graphics.FillRectangle(backdrop, _sidebar.ClientRectangle);
+            VexoraVisual.DrawGlow(e.Graphics, new Point(_sidebar.Width / 2, _sidebar.Height - 10), 130, Theme.ElectricViolet, 22);
+            using var edge = new Pen(Color.FromArgb(70, Theme.CyanGlow));
+            e.Graphics.DrawLine(edge, _sidebar.Width - 1, 0, _sidebar.Width - 1, _sidebar.Height);
+        };
         var toggle = new Button
         {
             Text = "‹", AccessibleName = "Collapse sidebar", Dock = DockStyle.Bottom,
@@ -178,20 +218,15 @@ public class MainWindow : Form
         for (int i = 0; i < SectionKeys.Length; i++)
         {
             string key = SectionKeys[i];
-            var button = new Button
+            var button = new SidebarButton
             {
                 Tag = key, AccessibleName = SectionNames[i],
                 Dock = DockStyle.Top, Height = 34, Font = Theme.NavFont, AutoEllipsis = true,
-                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+                Cursor = Cursors.Hand, Margin = new Padding(0, 2, 0, 2),
                 FlatAppearance = { BorderSize = 0, MouseOverBackColor = Theme.SurfaceHover },
             };
             _tips.SetToolTip(button, i < 9 ? $"{SectionNames[i]} (Ctrl+{i + 1})" : SectionNames[i]);
             button.Click += (_, _) => ShowSection(key);
-            button.Paint += (_, e) =>
-            {
-                if (key == _activeSection)
-                    e.Graphics.FillRectangle(Theme.CyanGlowBrush, 0, 3, LogicalToDeviceUnits(2), button.Height - 6);
-            };
             _sidebar.Controls.Add(button);
             button.BringToFront();
             _navigation.Add(key, button);
@@ -285,7 +320,11 @@ public class MainWindow : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _tips.Dispose();
+        if (disposing)
+        {
+            Theme.ThemeChanged -= HandleThemeChanged;
+            _tips.Dispose();
+        }
         base.Dispose(disposing);
     }
 

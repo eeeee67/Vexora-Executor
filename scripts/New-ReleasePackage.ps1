@@ -11,7 +11,7 @@ $stage = Join-Path $app ("Artifacts/PackageStage-" + [Guid]::NewGuid().ToString(
 & "$app/Publish-Release.ps1" -Dotnet $Dotnet -Output $stage -Zip $zip
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {
-    $expected = @('VexoraApp.exe', 'Native/VexoraHost.exe', 'Native/VexoraRuntime.dll', 'Native/Luau-LICENSE.txt')
+    $expected = @('VexoraApp.exe', 'Native/VexoraHost.exe', 'Native/VexoraRuntime.dll', 'Native/VexoraInjector.exe', 'Native/Luau-LICENSE.txt')
     $actual = @($archive.Entries | Where-Object Name | ForEach-Object { $_.FullName.Replace('\', '/') })
     if (Compare-Object ($expected | Sort-Object) ($actual | Sort-Object)) {
         throw 'Unexpected release ZIP file inventory.'

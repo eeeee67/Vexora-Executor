@@ -1,16 +1,10 @@
 namespace VexoraApp;
 
-internal sealed class WorkspaceActionButton : Button
+/// <summary>Toolbar action button with rounded neon styling.</summary>
+internal sealed class WorkspaceActionButton : NeonButton
 {
-    protected override void OnPaint(PaintEventArgs e)
+    public WorkspaceActionButton()
     {
-        if (Enabled)
-        {
-            base.OnPaint(e);
-            return;
-        }
-        e.Graphics.Clear(Theme.SurfaceHover);
-        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Theme.MutedSilver,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        CornerRadius = 7;
     }
 }

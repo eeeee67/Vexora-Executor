@@ -183,17 +183,27 @@ public partial class ExecutorPanel : Panel
     {
         var toolbar = new FlowLayoutPanel
         {
-            Dock = DockStyle.Top, Height = 52, Padding = new Padding(6, 7, 0, 0),
-            BackColor = Theme.Graphite, WrapContents = false, AutoScroll = true,
+            Dock = DockStyle.Top, Height = 52, Padding = new Padding(8, 7, 4, 7),
+            BackColor = Theme.Graphite, WrapContents = false, AutoScroll = false,
+        };
+        toolbar.Layout += (_, _) => FitFlowPanelHeight(toolbar);
+        toolbar.Paint += (_, e) =>
+        {
+            using var backdrop = new System.Drawing.Drawing2D.LinearGradientBrush(toolbar.ClientRectangle,
+                Color.FromArgb(28, 31, 42), Color.FromArgb(18, 20, 29), System.Drawing.Drawing2D.LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(backdrop, toolbar.ClientRectangle);
+            using var border = new Pen(Color.FromArgb(50, Theme.CyanGlow));
+            e.Graphics.DrawLine(border, 0, toolbar.Height - 1, toolbar.Width, toolbar.Height - 1);
         };
         Button ActionButton(string text, Action action, Color background)
         {
             var button = new WorkspaceActionButton
             {
-                    Text = text, AutoSize = true, Height = 32, Font = Theme.NavFont,
+                Text = text, AutoSize = true, Height = 32, Font = Theme.NavFont,
                 BackColor = background, ForeColor = Theme.SoftSilver,
                 FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand, CausesValidation = false,
                 FlatAppearance = { BorderSize = 0 },
+                Margin = new Padding(2, 0, 4, 0),
             };
             button.Click += (_, _) => action();
             toolbar.Controls.Add(button);
@@ -232,19 +242,36 @@ public partial class ExecutorPanel : Panel
             Padding = new Padding(0, 39, 7, 0),
         };
         _lineNumberPanel = new Panel { Dock = DockStyle.Left, Width = 48, BackColor = Theme.Graphite };
+        _lineNumberPanel.Paint += (_, e) =>
+        {
+            using var gutter = new System.Drawing.Drawing2D.LinearGradientBrush(_lineNumberPanel.ClientRectangle,
+                Color.FromArgb(24, 27, 37), Color.FromArgb(16, 18, 26), System.Drawing.Drawing2D.LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(gutter, _lineNumberPanel.ClientRectangle);
+            using var line = new Pen(Color.FromArgb(40, Theme.CyanGlow));
+            e.Graphics.DrawLine(line, _lineNumberPanel.Width - 1, 0, _lineNumberPanel.Width - 1, _lineNumberPanel.Height);
+        };
         _lineNumberPanel.Controls.Add(_lineNumberLabel);
         var tabActions = new FlowLayoutPanel
         {
             Dock = DockStyle.Top, Height = 43, BackColor = Theme.Graphite,
-            FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(6, 0, 0, 0),
+            FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(8, 4, 4, 4),
             WrapContents = false,
+        };
+        tabActions.Layout += (_, _) => FitFlowPanelHeight(tabActions);
+        tabActions.Paint += (_, e) =>
+        {
+            using var backdrop = new System.Drawing.Drawing2D.LinearGradientBrush(tabActions.ClientRectangle,
+                Color.FromArgb(25, 28, 38), Color.FromArgb(17, 19, 27), System.Drawing.Drawing2D.LinearGradientMode.Horizontal);
+            e.Graphics.FillRectangle(backdrop, tabActions.ClientRectangle);
+            using var border = new Pen(Theme.SurfaceBorder);
+            e.Graphics.DrawLine(border, 0, tabActions.Height - 1, tabActions.Width, tabActions.Height - 1);
         };
         var compactActions = new List<Button>();
         void DocumentAction(string label, string tip, Action action)
         {
-            var command = new Button { Text = label, AutoSize = true, Height = 28,
-                FlatStyle = FlatStyle.Flat, BackColor = Theme.SurfaceHover, ForeColor = Theme.SoftSilver,
-                Margin = new Padding(2), AccessibleDescription = tip, FlatAppearance = { BorderSize = 0 } };
+            var command = new NeonButton { Text = label, AutoSize = true, Height = 28,
+                BackColor = Theme.SurfaceHover, ForeColor = Theme.SoftSilver, CornerRadius = 6,
+                Margin = new Padding(2), AccessibleDescription = tip };
             command.Click += (_, _) => action();
             _commandTips.SetToolTip(command, tip);
             tabActions.Controls.Add(command);
@@ -277,6 +304,16 @@ public partial class ExecutorPanel : Panel
         CreateNewTab("Untitled.luau");
     }
 
+    private static void FitFlowPanelHeight(FlowLayoutPanel panel)
+    {
+        if (panel.IsDisposed) return;
+        int bottom = panel.Padding.Top;
+        foreach (Control child in panel.Controls)
+            if (child.Visible) bottom = Math.Max(bottom, child.Bottom + child.Margin.Bottom);
+        int wanted = Math.Max(panel.Padding.Vertical, bottom + panel.Padding.Bottom);
+        if (panel.Height != wanted) panel.Height = wanted;
+    }
+
     private void SetConnectionStatus(string state, Color color)
     {
         bool connected = state == "Connected";
@@ -307,12 +344,12 @@ public partial class ExecutorPanel : Panel
             SetConnectionStatus("Connected", Theme.CyanGlow);
             _console.LogSuccess("Standalone Vexora host connected. Runtime DLL loaded.");
         }
+        catch (OperationCanceledException) { }
         catch (Exception error) when (!IsDisposed)
         {
             SetConnectionStatus("Error", Theme.ErrorRed);
             _console.LogError($"Host connection failed: {error.Message}");
         }
-        catch (OperationCanceledException) { }
         finally { _connecting = null; }
     }
 
@@ -360,46 +397,7 @@ public partial class ExecutorPanel : Panel
         _lineNumberLabel.Text = sb.ToString().TrimEnd();
     }
 
-    private void ApplySyntaxHighlighting(RichTextBox editor)
-    {
-        int selStart = editor.SelectionStart;
-        int selLength = editor.SelectionLength;
-
-        editor.SelectAll();
-        editor.SelectionColor = _lightEditor ? Color.FromArgb(30, 32, 42) : Theme.SoftSilver;
-
-        string text = editor.Text;
-
-        // Keywords - Electric Violet
-        HighlightPattern(editor, text, @"\b(and|break|do|else|elseif|end|false|for|function|goto|if|in|local|nil|not|or|repeat|return|then|true|until|while)\b", Theme.ElectricViolet);
-
-        // Builtins - Cyan
-        HighlightPattern(editor, text, @"\b(print|warn|error|typeof|tostring|tonumber|pairs|ipairs|pcall|require|Vector3|CFrame|Color3|task|game|workspace|script)\b", _lightEditor ? Color.Teal : Theme.CyanAccent);
-
-        // Strings - greenish
-        HighlightPattern(editor, text, @"""[^""]*""", _lightEditor ? Color.DarkGreen : Color.FromArgb(180, 220, 120));
-        HighlightPattern(editor, text, @"'[^']*'", _lightEditor ? Color.DarkGreen : Color.FromArgb(180, 220, 120));
-
-        // Comments - muted
-        HighlightPattern(editor, text, @"--\[\[.*?\]\]", Color.FromArgb(120, 130, 150), RegexOptions.Singleline);
-        HighlightPattern(editor, text, @"--.*$", Color.FromArgb(120, 130, 150), RegexOptions.Multiline);
-
-        // Numbers - amber
-        HighlightPattern(editor, text, @"\b\d+(\.\d+)?\b", _lightEditor ? Color.SaddleBrown : Color.FromArgb(255, 160, 100));
-
-        editor.DeselectAll();
-        editor.SelectionStart = selStart;
-        editor.SelectionLength = selLength;
-    }
-
-    private static void HighlightPattern(RichTextBox editor, string text, string pattern, Color color, RegexOptions options = RegexOptions.None)
-    {
-        foreach (Match match in Regex.Matches(text, pattern, options))
-        {
-            editor.Select(match.Index, match.Length);
-            editor.SelectionColor = color;
-        }
-    }
+    private void ApplySyntaxHighlighting(RichTextBox editor) => LuauHighlighter.Apply(editor, _lightEditor);
 
     private RichTextBox? GetCurrentEditor()
     {

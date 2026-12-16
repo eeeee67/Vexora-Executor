@@ -24,6 +24,7 @@ internal static class Program
             return;
         }
         RuntimeTests().GetAwaiter().GetResult();
+        InjectorTests().GetAwaiter().GetResult();
         StabilityTests().GetAwaiter().GetResult();
         using var scratch = new ScratchDirectory();
         using var window = new MainWindow(scratch.Path);
@@ -59,10 +60,26 @@ internal static class Program
             Application.DoEvents();
             Check(button.BackColor == Theme.ElectricViolet, $"navigate to {button.Tag}");
         }
+        sidebar.Single(button => (string?)button.Tag == "Themes").PerformClick();
+        Application.DoEvents();
+        var themesPanel = Descendants(window).OfType<ThemesPanel>().Single();
+        var applyTheme = Descendants(themesPanel).OfType<Button>().First(button => button.Text == "Apply");
+        applyTheme.PerformClick();
+        Application.DoEvents();
+        Check(Theme.CurrentKey != "dark" &&
+            sidebar.Single(button => (string?)button.Tag == "Themes").BackColor == Theme.ElectricViolet,
+            "theme palette recolors the live workspace");
+        Theme.ApplyPreset("dark");
+        Application.DoEvents();
+        Check(Theme.CurrentKey == "dark" && Theme.ElectricViolet == Color.FromArgb(138, 46, 255),
+            "theme palette restores the default workspace colors");
         sidebar.Single(button => (string?)button.Tag == "Executor").PerformClick();
         Check(executor.Visible, "returned to editor");
         Check(executor.Width > 500 && executor.Height > 250, "editor layout");
-        window.Size = new Size(1800, 1000);
+        double testScale = window.DeviceDpi / 96.0;
+        var screen = Screen.PrimaryScreen!.Bounds;
+        window.Size = new Size(Math.Min((int)(1800 * testScale), screen.Width),
+            Math.Min((int)(1000 * testScale), screen.Height));
         Application.DoEvents();
         var tabs = Descendants(executor).OfType<TabControl>().Single();
         var path = Path.Combine(scratch.Path, "smoke-test.luau");
@@ -121,8 +138,51 @@ internal static class Program
         Check(executor.HostDetails.Contains("VexoraRuntime.dll"), "host restart creates a new PID and loads the runtime");
         var diagnostics = Descendants(window).OfType<Button>().Single(button => button.AccessibleName == "Show or hide diagnostics");
         Click(diagnostics);
-        Check(Descendants(window).OfType<TextBox>().Any(box => box.Visible && box.Text.Contains("LAST OPERATION")),
-            "diagnostics pane renders host and last-operation data");
+        var diagnosticsReport = Descendants(window).OfType<TextBox>().FirstOrDefault(box => box.Visible && box.Text.Contains("LAST OPERATION"));
+        Check(diagnosticsReport != null && diagnosticsReport.Text.Contains("PROCESS INJECTION") &&
+            diagnosticsReport.Text.Contains("DEVICE"),
+            "diagnostics pane renders host, runtime, injection and last-operation data");
+        var injectDialogButton = Descendants(window).OfType<Button>().FirstOrDefault(button =>
+            button.Visible && button.Text == "Inject DLL…");
+        Check(injectDialogButton != null, "diagnostics exposes process injection");
+        if (injectDialogButton != null)
+        {
+            bool dialogOpened = false;
+            Exception? dialogFailure = null;
+            using var dialogTimer = new System.Windows.Forms.Timer { Interval = 50 };
+            dialogTimer.Tick += (_, _) =>
+            {
+                var dialog = Application.OpenForms.Cast<Form>().FirstOrDefault(form => form.Text == "Process injection");
+                if (dialog == null) return;
+                dialogTimer.Stop();
+                dialogOpened = true;
+                try
+                {
+                    var dialogCombos = Descendants(dialog).OfType<ComboBox>().ToArray();
+                    var dllField = Descendants(dialog).OfType<TextBox>().FirstOrDefault(box => !box.ReadOnly);
+                    var dialogInject = Descendants(dialog).OfType<Button>().FirstOrDefault(button => button.Text == "Inject");
+                    Check(dialogCombos.Length == 2 && dialogCombos[0].Items.Count > 0,
+                        "injection dialog lists live processes");
+                    Check(dialogCombos[1].Items.Cast<object>().Any(item => item.ToString()!.Contains("Roblox", StringComparison.OrdinalIgnoreCase)),
+                        "injection dialog exposes the Roblox vtable method");
+                    Check(dllField != null && dllField.Text.EndsWith("VexoraRuntime.dll", StringComparison.OrdinalIgnoreCase),
+                        "injection dialog defaults to the Vexora runtime DLL");
+                    Check(dialogInject != null && dialog.AcceptButton == dialogInject,
+                        "injection dialog has an inject action");
+                    var robloxOnly = Descendants(dialog).OfType<CheckBox>().Single();
+                    robloxOnly.Checked = true;
+                    robloxOnly.Checked = false;
+                    Check(dialogCombos[0].Items.Count > 0, "injection target filter refreshes");
+                }
+                catch (Exception error) { dialogFailure = error; }
+                finally { dialog.Close(); }
+            };
+            dialogTimer.Start();
+            Click(injectDialogButton);
+            PumpUntil(() => dialogOpened);
+            if (dialogFailure != null) throw new InvalidOperationException(dialogFailure.Message, dialogFailure);
+            Check(dialogOpened, "process injection dialog opens");
+        }
         if (args.Length > 0)
             Capture(window, args[0]);
         Click(diagnostics);
@@ -163,7 +223,8 @@ internal static class Program
                 finally { if (!dialog.IsDisposed) dialog.Close(); }
             };
             timer.Start();
-            Click(Descendants(executor).OfType<Button>().Single(button => button.Text == command));
+            var commandButton = Descendants(executor).OfType<Button>().Single(button => button.Text == command);
+            Click(commandButton);
             if (failure != null) throw new InvalidOperationException($"Dialog failed: {title}", failure);
             Check(handled, $"{title} dialog opens");
         }
@@ -217,6 +278,12 @@ internal static class Program
         search.Text = "";
         Descendants(panel).OfType<CheckBox>().Single().Checked = true;
         Check(tree.Nodes[0].Nodes.Count == 1, "favorites filter hides other scripts");
+        string corruptFile = Path.Combine(scratch, "corrupt-settings.json");
+        File.WriteAllText(corruptFile, "{ not valid json");
+        var corrupt = new SettingsManager(corruptFile);
+        corrupt.Load();
+        Check(corrupt.LastError != null && File.Exists(corruptFile + ".corrupt") &&
+            corrupt.Settings.EditorFontSize == 10, "corrupt settings are backed up and defaults restored");
     }
 
     private static Button[] Toolbar(Control editor) => Descendants(editor).OfType<Button>().Where(button =>
@@ -341,6 +408,70 @@ internal static class Program
             "external edit stays intact and pending edit becomes a recovery draft");
     }
 
+    private static async Task InjectorTests()
+    {
+        string helper = Path.Combine(AppContext.BaseDirectory, "Native", "VexoraInjector.exe");
+        string runtimeDll = Path.Combine(AppContext.BaseDirectory, "Native", "VexoraRuntime.dll");
+        Check(File.Exists(helper), "native injector helper is deployed");
+        Check(ProcessInjector.CheckDeployment() is null, "managed injector locates its helper");
+        var targets = ProcessInjector.ListTargets();
+        Check(targets.Any(target => target.Pid == Environment.ProcessId), "process enumeration includes the current process");
+
+        var selftest = await RunHelperAsync(helper, ["--selftest", runtimeDll]);
+        Check(selftest.ExitCode == 0 && selftest.Output.Contains("method=selftest"),
+            "injector shellcode loads a DLL in-process without RWX pages");
+        var robloxSelftest = await RunHelperAsync(helper, ["--selftest-roblox"]);
+        Check(robloxSelftest.ExitCode == 0 && robloxSelftest.Output.Contains("method=roblox-selftest"),
+            "Roblox CFG bitmap scan and shadow vtable dispatch self-test passes");
+
+        foreach (var method in new[] { InjectionMethod.ThreadHijack, InjectionMethod.NtCreateThreadEx, InjectionMethod.CreateRemoteThread })
+        {
+            var info = new ProcessStartInfo(helper) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            info.ArgumentList.Add("--hold");
+            info.ArgumentList.Add("15000");
+            using var child = Process.Start(info)!;
+            try
+            {
+                await Task.Delay(150);
+                var outcome = await ProcessInjector.InjectAsync(child.Id, runtimeDll, method, default, 5000);
+                string expectedMethod = ProcessInjector.MethodArgument(method);
+                Check(outcome.Success && outcome.Method == expectedMethod,
+                    $"{expectedMethod} injection into a live child process");
+                bool loaded = false;
+                for (int attempt = 0; attempt < 20 && !loaded; ++attempt)
+                {
+                    child.Refresh();
+                    if (child.HasExited) break;
+                    loaded = child.Modules.Cast<ProcessModule>().Any(module =>
+                        module.ModuleName.Equals("VexoraRuntime.dll", StringComparison.OrdinalIgnoreCase));
+                    if (!loaded) await Task.Delay(50);
+                }
+                Check(loaded, $"injected DLL appears in the target module list ({expectedMethod})");
+                Check(!child.HasExited, $"target survives {expectedMethod} injection");
+                Check(ProcessInjector.LastReport.Contains("SUCCESS"), "injection result is recorded for diagnostics");
+            }
+            finally
+            {
+                if (!child.HasExited) { child.Kill(); child.WaitForExit(); }
+            }
+        }
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunHelperAsync(string helper, string[] arguments)
+    {
+        var info = new ProcessStartInfo(helper)
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        foreach (string argument in arguments) info.ArgumentList.Add(argument);
+        using var process = Process.Start(info)!;
+        string output = await process.StandardOutput.ReadToEndAsync();
+        string error = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return (process.ExitCode, output + error);
+    }
+
     private static async Task StabilityTests()
     {
         var watch = Stopwatch.StartNew();
@@ -388,6 +519,14 @@ internal static class Program
         Check(error is null, "restricted libraries");
         error = await HostService.ExecuteScriptAsync("while true do end", _ => { }, default);
         Check(error?.Contains("time limit") == true, "Luau deadline");
+        var helperOutput = new List<string>();
+        error = await HostService.ExecuteScriptAsync(
+            "local env = getgenv()\nenv.answer = 42\nassert(getgenv().answer == 42)\nwarn('notice')\nprint('done')",
+            helperOutput.Add, default);
+        Check(error is null && helperOutput.SequenceEqual(["notice", "done"]),
+            "warn output and getgenv table");
+        error = await HostService.ExecuteScriptAsync("local function inner() error('boom') end\ninner()", _ => { }, default);
+        Check(error?.Contains("boom") == true && error.Contains("inner"), "runtime errors include a Luau traceback");
         error = await HostService.ExecuteScriptAsync("print(string.rep('x', 70000))", _ => { }, default);
         Check(error?.Contains("output limit") == true, "Luau output budget");
         error = await HostService.ExecuteScriptAsync("local s = string.rep('x', 40 * 1024 * 1024)", _ => { }, default);

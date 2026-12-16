@@ -66,6 +66,7 @@ public partial class ExecutorPanel
         Add("Go to line", ShowGoTo);
         Add("Validate", () => RunScript(validate: true));
         Add("Restart Host", RestartHost);
+        Add("Process injection…", () => ProcessInjectionDialog.ShowDialog(FindForm(), _console));
         Add("Recent scripts", () => BeginInvoke(() => ShowRecent(anchor)));
         Add("Save all modified documents", () => SaveAll());
         Add("Close document", () => CloseTab(_editorTabs.SelectedIndex));

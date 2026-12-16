@@ -17,10 +17,16 @@ add_subdirectory(Dependencies/luau luau EXCLUDE_FROM_ALL)
 
 add_library(VexoraRuntime SHARED VexoraRuntime.cpp)
 target_compile_features(VexoraRuntime PRIVATE cxx_std_17)
-target_compile_definitions(VexoraRuntime PRIVATE VEXORA_RUNTIME_EXPORTS)
+target_compile_definitions(VexoraRuntime PRIVATE VEXORA_RUNTIME_EXPORTS
+    VEXORA_RUNTIME_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+    VEXORA_RUNTIME_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+    VEXORA_RUNTIME_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 target_link_libraries(VexoraRuntime PRIVATE Luau.Compiler Luau.VM)
 configure_file(HostVersion.rc.in HostVersion.rc @ONLY)
 add_executable(VexoraHost VexoraHost.cpp "${CMAKE_CURRENT_BINARY_DIR}/HostVersion.rc")
 target_compile_features(VexoraHost PRIVATE cxx_std_17)
-install(TARGETS VexoraHost VexoraRuntime RUNTIME DESTINATION .)
+configure_file(InjectorVersion.rc.in InjectorVersion.rc @ONLY)
+add_executable(VexoraInjector VexoraInjector.cpp "${CMAKE_CURRENT_BINARY_DIR}/InjectorVersion.rc")
+target_compile_features(VexoraInjector PRIVATE cxx_std_17)
+install(TARGETS VexoraHost VexoraRuntime VexoraInjector RUNTIME DESTINATION .)
 install(FILES Dependencies/luau/LICENSE.txt DESTINATION . RENAME Luau-LICENSE.txt)

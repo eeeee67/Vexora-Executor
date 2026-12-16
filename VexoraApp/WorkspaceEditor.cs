@@ -37,7 +37,68 @@ internal sealed class WorkspaceEditor : RichTextBox
         if (keyData == (Keys.Control | Keys.Z)) { UndoText(); return true; }
         if (keyData is (Keys.Control | Keys.Y) or (Keys.Control | Keys.Shift | Keys.Z))
         { RedoText(); return true; }
+        if (keyData == (Keys.Shift | Keys.Tab)) { OutdentSelection(); return true; }
+        if (keyData == Keys.Tab && SelectionLength > 0) { IndentSelection(); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode == Keys.Enter && !e.Shift && !e.Control && !e.Alt)
+        {
+            int caret = SelectionStart;
+            string text = Text;
+            int lineStart = caret > 0 ? text.LastIndexOf('\n', caret - 1) + 1 : 0;
+            string before = text[lineStart..Math.Min(caret, text.Length)];
+            int indentLength = 0;
+            while (indentLength < before.Length && before[indentLength] is ' ' or '\t') indentLength++;
+            string indent = before[..indentLength];
+            if (OpensBlock(before))
+                indent += "    ";
+            e.SuppressKeyPress = true;
+            SelectedText = "\n" + indent;
+            ScrollToCaret();
+            return;
+        }
+        base.OnKeyDown(e);
+    }
+
+    private static bool OpensBlock(string line)
+    {
+        string trimmed = line.TrimEnd();
+        if (trimmed.Length == 0) return false;
+        if (trimmed.EndsWith('{')) return true;
+        foreach (string word in new[] { "then", "do", "function", "repeat", "else" })
+        {
+            if (trimmed.EndsWith(word, StringComparison.Ordinal) &&
+                (trimmed.Length == word.Length || !IsIdentifierPart(trimmed[trimmed.Length - word.Length - 1])))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsIdentifierPart(char value) => char.IsLetterOrDigit(value) || value == '_';
+
+    private void IndentSelection()
+    {
+        string selection = SelectedText;
+        if (selection.Length == 0) return;
+        string updated = string.Join("\n", selection.Split('\n').Select(line => "    " + line));
+        int start = SelectionStart;
+        SelectedText = updated;
+        Select(start, updated.Length);
+    }
+
+    private void OutdentSelection()
+    {
+        string selection = SelectedText;
+        if (selection.Length == 0) return;
+        string updated = string.Join("\n", selection.Split('\n').Select(line =>
+            line.StartsWith('\t') ? line[1..] : line.StartsWith("    ") ? line[4..] :
+            line.StartsWith("  ") ? line[2..] : line));
+        int start = SelectionStart;
+        SelectedText = updated;
+        Select(start, updated.Length);
     }
 
     private static void Push(List<string> history, string text)

@@ -23,16 +23,16 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Content Include="Native/bin/Release/VexoraHost.exe;Native/bin/Release/VexoraRuntime.dll;Native/bin/Release/Luau-LICENSE.txt"
-             Condition="Exists('Native/bin/Release/VexoraHost.exe') and Exists('Native/bin/Release/VexoraRuntime.dll') and Exists('Native/bin/Release/Luau-LICENSE.txt')"
+    <Content Include="Native/bin/Release/VexoraHost.exe;Native/bin/Release/VexoraRuntime.dll;Native/bin/Release/VexoraInjector.exe;Native/bin/Release/Luau-LICENSE.txt"
+             Condition="Exists('Native/bin/Release/VexoraHost.exe') and Exists('Native/bin/Release/VexoraRuntime.dll') and Exists('Native/bin/Release/VexoraInjector.exe') and Exists('Native/bin/Release/Luau-LICENSE.txt')"
              Link="Native/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
   <Target Name="CheckNativeReleaseInputs" BeforeTargets="PrepareForBuild"
           Condition="'$(Configuration)' == 'Release' and '$(DesignTimeBuild)' != 'true'">
-    <Error Condition="!Exists('Native/bin/Release/VexoraHost.exe') or !Exists('Native/bin/Release/VexoraRuntime.dll') or !Exists('Native/bin/Release/Luau-LICENSE.txt')"
-           Text="Native Release files are missing. Run Build-Release.ps1 from the Vexora workspace to build and stage the host, runtime DLL, and license." />
+    <Error Condition="!Exists('Native/bin/Release/VexoraHost.exe') or !Exists('Native/bin/Release/VexoraRuntime.dll') or !Exists('Native/bin/Release/VexoraInjector.exe') or !Exists('Native/bin/Release/Luau-LICENSE.txt')"
+           Text="Native Release files are missing. Run scripts/Build-Native.ps1 from the Vexora workspace to build and stage the host, runtime DLL, injector, and license." />
   </Target>
 
 </Project>

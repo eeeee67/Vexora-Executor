@@ -10,6 +10,7 @@ public partial class ExecutorPanel
     public event Action? OperationChanged;
     public event Action<IReadOnlyList<string>>? RecentChanged;
     public string ConnectionStatus => _connectionStatus.Text;
+    public string RuntimeVersion => _connection?.RuntimeVersion ?? "Not connected";
     public string HostDetails
     {
         get

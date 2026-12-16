@@ -42,9 +42,11 @@ public class SettingsManager
     }
 
     public AppSettings Settings { get; set; } = new();
+    public string? LastError { get; private set; }
 
     public void Load()
     {
+        LastError = null;
         try
         {
             if (File.Exists(_settingsPath))
@@ -52,12 +54,26 @@ public class SettingsManager
                 string json = File.ReadAllText(_settingsPath);
                 var loaded = JsonSerializer.Deserialize<AppSettings>(json);
                 if (loaded != null)
+                {
+                    loaded.RecentDocuments ??= new();
+                    loaded.LibraryFavorites ??= new();
+                    loaded.LibraryTags ??= new(StringComparer.OrdinalIgnoreCase);
+                    loaded.EditorFontFamily = string.IsNullOrWhiteSpace(loaded.EditorFontFamily) ? "Consolas" : loaded.EditorFontFamily;
                     Settings = loaded;
+                    return;
+                }
             }
+            Settings = new AppSettings();
         }
-        catch
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
-            // If settings are corrupt, use defaults
+            LastError = $"Settings could not be read: {error.Message}";
+            try
+            {
+                if (File.Exists(_settingsPath))
+                    File.Copy(_settingsPath, _settingsPath + ".corrupt", overwrite: true);
+            }
+            catch (Exception copyError) when (copyError is IOException or UnauthorizedAccessException) { }
             Settings = new AppSettings();
         }
     }
@@ -75,12 +91,12 @@ public class SettingsManager
                 WriteIndented = true,
             });
             DraftJournal.ReplaceFile(_settingsPath, System.Text.Encoding.UTF8.GetBytes(json));
+            LastError = null;
             return true;
         }
         catch (Exception ex)
         {
-            // Silently fail - settings persistence is best-effort
-            Console.WriteLine($"Failed to save settings: {ex.Message}");
+            LastError = $"Settings could not be saved: {ex.Message}";
             return false;
         }
     }

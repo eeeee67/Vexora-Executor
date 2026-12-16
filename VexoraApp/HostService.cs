@@ -26,6 +26,7 @@ internal sealed class HostConnection : IAsyncDisposable
     }
 
     public bool HasExited => _disposed || _process.HasExited;
+    public string RuntimeVersion => _pipe.RuntimeVersion;
     public string Describe()
     {
         if (HasExited) return "Host stopped";

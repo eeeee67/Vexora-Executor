@@ -54,7 +54,7 @@ if (!$app.CloseMainWindow() -or !$app.WaitForExit(5000) -or $app.ExitCode -ne 0)
 'PASS extracted Release closed normally with exit code 0' | Tee-Object $log -Append
 $integrity = Join-Path $Reports 'Package-Integrity.txt'
 "ZIP SHA256 $((Get-FileHash $Zip).Hash)" | Set-Content $integrity
-foreach ($file in 'VexoraApp.exe','Native/VexoraHost.exe','Native/VexoraRuntime.dll') {
+foreach ($file in 'VexoraApp.exe','Native/VexoraHost.exe','Native/VexoraRuntime.dll','Native/VexoraInjector.exe') {
     $full = Join-Path $stage $file
     "$file SHA256 $((Get-FileHash $full).Hash) Authenticode $((Get-AuthenticodeSignature $full).Status)" | Tee-Object $integrity -Append
     & $ReadObj --file-headers --coff-imports $full |

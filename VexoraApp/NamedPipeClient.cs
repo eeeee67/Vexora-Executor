@@ -14,6 +14,7 @@ internal sealed class NamedPipeClient : IDisposable
     private readonly NamedPipeServerStream _pipe;
 
     public string Name { get; } = "Vexora-" + Guid.NewGuid().ToString("N");
+    public string RuntimeVersion { get; private set; } = "unknown";
 
     public NamedPipeClient()
     {
@@ -27,8 +28,9 @@ internal sealed class NamedPipeClient : IDisposable
         if (!GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out uint pid) || pid != expectedPid)
             throw new IOException("Unexpected runtime pipe peer.");
         var (type, message) = await ReadFrameAsync(token).ConfigureAwait(false);
-        if (type != 4 || message.Length != 0)
+        if (type != 4)
             throw new IOException(type == 3 ? message : "Invalid runtime readiness response.");
+        RuntimeVersion = string.IsNullOrWhiteSpace(message) ? "unknown" : message;
     }
 
     public async Task<string?> ExecuteAsync(byte[] source, Action<string> log, CancellationToken token, bool validate = false)

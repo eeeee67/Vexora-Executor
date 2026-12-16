@@ -54,13 +54,19 @@ int Run(HMODULE runtime)
         GetProcAddress(runtime, "VexoraRuntime_ExecuteScript"));
     const auto validate = reinterpret_cast<decltype(&VexoraRuntime_ValidateSyntax)>(
         GetProcAddress(runtime, "VexoraRuntime_ValidateSyntax"));
+    const auto getVersion = reinterpret_cast<decltype(&VexoraRuntime_GetVersion)>(
+        GetProcAddress(runtime, "VexoraRuntime_GetVersion"));
 
-    if (!initialize || !shutdown || !setLog || !execute || !validate || initialize() != 0)
+    if (!initialize || !shutdown || !setLog || !execute || !validate || !getVersion || initialize() != 0)
         return Send(3, "Runtime initialization failed") ? 0 : 1;
 
     setLog(Log);
     int status = 0;
-    if (!Send(4, ""))
+    int major = 0, minor = 0, patch = 0;
+    getVersion(&major, &minor, &patch);
+    char ready[64];
+    std::snprintf(ready, sizeof(ready), "%d.%d.%d", major, minor, patch);
+    if (!Send(4, ready))
         status = 1;
     uint32_t size = 0;
     while (status == 0 && Transfer(&size, sizeof(size), false))
