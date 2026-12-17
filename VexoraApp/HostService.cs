@@ -13,7 +13,7 @@ internal static class HostService
     }
 }
 
-internal sealed class HostConnection : IAsyncDisposable
+internal sealed class HostConnection : IRuntimeConnection
 {
     private readonly NamedPipeClient _pipe;
     private readonly Process _process;

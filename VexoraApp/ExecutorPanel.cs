@@ -16,7 +16,8 @@ public partial class ExecutorPanel : Panel
     private Button _cancel = null!;
     private Button _inject = null!;
     private Label _connectionStatus = null!;
-    private HostConnection? _connection;
+    private IRuntimeConnection? _connection;
+    public static Func<CancellationToken, Task<IRuntimeConnection>>? ConnectionOverride;
     private CancellationTokenSource? _connecting;
     private readonly System.Windows.Forms.Timer _connectionMonitor = new() { Interval = 1000 };
     private Font? _configuredFont;
@@ -130,10 +131,11 @@ public partial class ExecutorPanel : Panel
         {
             if (_execution is null && _connection is { HasExited: true })
             {
-                _ = _connection.DisposeAsync();
+                var exited = _connection;
                 _connection = null;
+                _ = exited.DisposeAsync();
                 SetConnectionStatus("Error", Theme.ErrorRed);
-                _console.LogError("VexoraHost exited unexpectedly.");
+                _console.LogError("Runtime target exited unexpectedly.");
             }
         };
         _connectionMonitor.Start();
@@ -210,7 +212,7 @@ public partial class ExecutorPanel : Panel
             return button;
         }
         _inject = ActionButton("Inject", ConnectHost, Theme.ElectricViolet);
-        _inject.AccessibleDescription = "Connect to the standalone Vexora host and load its runtime.";
+        _inject.AccessibleDescription = "Inject VexoraRuntime.dll into RobloxPlayerBeta.exe and attach to its execution pipe.";
         _run = ActionButton("Execute", ExecuteScript, Theme.SurfaceHover);
         _run.AccessibleName = "Run script (F5)";
         _cancel = ActionButton("Stop", () => _execution?.Cancel(), Theme.Graphite);
@@ -260,6 +262,8 @@ public partial class ExecutorPanel : Panel
         tabActions.Layout += (_, _) => FitFlowPanelHeight(tabActions);
         tabActions.Paint += (_, e) =>
         {
+            if (tabActions.Width <= 0 || tabActions.Height <= 0)
+                return;
             using var backdrop = new System.Drawing.Drawing2D.LinearGradientBrush(tabActions.ClientRectangle,
                 Color.FromArgb(25, 28, 38), Color.FromArgb(17, 19, 27), System.Drawing.Drawing2D.LinearGradientMode.Horizontal);
             e.Graphics.FillRectangle(backdrop, tabActions.ClientRectangle);
@@ -334,7 +338,15 @@ public partial class ExecutorPanel : Panel
         SetConnectionStatus("Connecting", Theme.WarningAmber);
         try
         {
-            var connection = await HostConnection.OpenAsync(cancellation.Token);
+            IRuntimeConnection connection;
+            if (ConnectionOverride != null)
+            {
+                connection = await ConnectionOverride(cancellation.Token);
+            }
+            else
+            {
+                connection = await ConnectRobloxAsync(cancellation.Token);
+            }
             if (IsDisposed || cancellation.IsCancellationRequested)
             {
                 await connection.DisposeAsync();
@@ -342,15 +354,57 @@ public partial class ExecutorPanel : Panel
             }
             _connection = connection;
             SetConnectionStatus("Connected", Theme.CyanGlow);
-            _console.LogSuccess("Standalone Vexora host connected. Runtime DLL loaded.");
+            _console.LogSuccess("Runtime DLL loaded.");
+            _console.LogInfo($"Runtime {connection.RuntimeVersion} connected to {connection.Describe().Split('\n')[0]}.");
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (!IsDisposed)
         {
             SetConnectionStatus("Error", Theme.ErrorRed);
-            _console.LogError($"Host connection failed: {error.Message}");
+            _console.LogError($"Injection connection failed: {error.Message}");
         }
         finally { _connecting = null; }
+    }
+
+    private async Task<IRuntimeConnection> ConnectRobloxAsync(CancellationToken token)
+    {
+        if (ProcessInjector.CheckDeployment() is { } helperError)
+            throw new FileNotFoundException(helperError);
+        string runtimeDll = Path.Combine(AppContext.BaseDirectory, "Native", "VexoraRuntime.dll");
+        if (!File.Exists(runtimeDll))
+            throw new FileNotFoundException($"Missing Vexora deployment file: {runtimeDll}");
+        var target = ProcessInjector.ListTargets().FirstOrDefault(candidate => candidate.IsRobloxPlayer);
+        if (target is null)
+            throw new InvalidOperationException("RobloxPlayerBeta.exe is not running. Launch Roblox, then select Inject.");
+
+        // If the runtime is already injected (for example from the diagnostics
+        // dialog), attach without injecting a second copy.
+        try
+        {
+            var existing = await RobloxRuntimeConnection.OpenAsync(target.Pid, token, 350);
+            _console.LogInfo($"Attached to the existing Vexora runtime in RobloxPlayerBeta.exe (PID {target.Pid}, v{existing.RuntimeVersion}).");
+            return existing;
+        }
+        catch (TimeoutException) { }
+
+        _console.LogInfo($"Injecting VexoraRuntime.dll into RobloxPlayerBeta.exe (PID {target.Pid})…");
+        var outcome = await ProcessInjector.InjectAsync(target.Pid, runtimeDll, InjectionMethod.RobloxVtable,
+            token, 8000);
+        if (!outcome.Success)
+            throw new InvalidOperationException(outcome.Message);
+        _console.LogSuccess(outcome.Message);
+
+        RobloxRuntimeConnection connection;
+        try
+        {
+            connection = await RobloxRuntimeConnection.OpenAsync(target.Pid, token, 5000);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            throw new IOException($"Injection succeeded but the Roblox execution pipe did not respond: {error.Message}", error);
+        }
+        _console.LogSuccess($"Roblox runtime {connection.RuntimeVersion} connected. Scripts execute on Roblox's game thread.");
+        return connection;
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -574,7 +628,7 @@ public partial class ExecutorPanel : Panel
             _console.LogWarning("Open or write a script first.");
             return;
         }
-        if (validate && _execution is null && _connection is null && _connecting is null)
+        if (_execution is null && _connection is null && _connecting is null)
             await ConnectHostAsync();
         if (_connection is not { } connection || _execution != null || GetCurrentEditor() is not { } editor)
             return;
@@ -609,19 +663,23 @@ public partial class ExecutorPanel : Panel
         catch (Exception) when (execution.IsCancellationRequested)
         {
             _connection = null;
+            try { await connection.DisposeAsync(); }
+            catch (Exception disposeError) when (disposeError is IOException or ObjectDisposedException) { }
             LastOperation = $"Stopped · {timer.ElapsedMilliseconds} ms";
             if (!IsDisposed)
             {
                 SetConnectionStatus("Disconnected", Theme.MutedSilver);
-                _console.LogWarning("Execution stopped. Select Inject to restart the host.");
+                _console.LogWarning("Execution stopped. Select Inject to reconnect.");
             }
         }
         catch (Exception error)
         {
-            LastOperation = $"Host error · {timer.ElapsedMilliseconds} ms";
+            LastOperation = $"Runtime error · {timer.ElapsedMilliseconds} ms";
             if (connection.HasExited)
             {
                 _connection = null;
+                try { await connection.DisposeAsync(); }
+                catch (Exception disposeError) when (disposeError is IOException or ObjectDisposedException) { }
                 if (!IsDisposed) SetConnectionStatus("Error", Theme.ErrorRed);
             }
             if (!IsDisposed) _console.LogError(error.Message);

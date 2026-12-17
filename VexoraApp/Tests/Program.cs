@@ -23,6 +23,10 @@ internal static class Program
             Thread.Sleep(Timeout.Infinite);
             return;
         }
+        // UI tests use the standalone host connection as a deterministic
+        // loopback seam. The default toolbar path injects VexoraRuntime.dll into
+        // RobloxPlayerBeta.exe and connects to VexoraRoblox-<pid>.
+        ExecutorPanel.ConnectionOverride = async token => await HostConnection.OpenAsync(token);
         RuntimeTests().GetAwaiter().GetResult();
         InjectorTests().GetAwaiter().GetResult();
         StabilityTests().GetAwaiter().GetResult();

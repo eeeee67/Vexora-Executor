@@ -1,16 +1,18 @@
 # Changelog
 
-## 2.1.0 Runtime and injection overdrive
+## 1.0.0 Runtime and injection overdrive
 
-- Added Native/VexoraInjector.exe with thread hijack, NtCreateThreadEx, CreateRemoteThread and a Roblox threadless vtable method (CFG bitmap pattern scan/patch, Heartbeat job shadow vtable, RX shellcode), automatic fallback, optional hidden remote thread, timeout handling, module verification, CLI listing/hold/selftest modes, and a Roblox CFG/selftest mode.
-- Added the Roblox runtime bridge: loading VexoraRuntime.dll into RobloxPlayerBeta pattern-scans luaL_loadstring, installs a detour to capture the Lua state and reports status through VexoraRuntime_RobloxStatus.
+- Added Native/VexoraInjector.exe with thread hijack, NtCreateThreadEx, CreateRemoteThread and a Roblox threadless vtable method (`.byfron` CFG bitmap scan/commit/patch, Heartbeat inline-name job discovery, shadow vtable, RX shellcode), automatic fallback, optional hidden remote thread, timeout handling, module verification, CLI listing/hold/selftest modes, and Roblox CFG/manual-map selftests.
+- Implemented manual mapping for Roblox (`LoadLibraryW` fails with error 577 under signature policy), including relocations, import/API-set resolution, section protections, and a register/XMM-preserving entry shellcode; built the runtime without TLS for safe manual mapping.
+- Added the Roblox runtime bridge: loading VexoraRuntime.dll into RobloxPlayerBeta scans committed readable `.text`/`.byfron` executable pages for the luaL_loadstring stack-frame prologue, installs a detour only on a unique match, captures a Lua state, and reports status through VexoraRuntime_RobloxStatus.
+- Fixed live Roblox injection: auto-select the exact RobloxPlayerBeta.exe client instead of CrashHandler, commit the CFG bitmap page before patching, and verified live against client 0.751 (version dd5930ab197f4590).
 - Added live theme palettes (Dark Neon, Midnight, Obsidian Steel, Solar Flare) with recursive workspace recolor and persistence, and rebuilt the Dashboard as a command center with runtime, session, Roblox target and last-injection cards.
 - Added custom-painted neon buttons, gradient sidebar/header/panels, restyled console and editor surfaces, and a redesigned Roblox-focused process injection dialog with method hints.
 - Added the process injection dialog and integrated it into Diagnostics, Tools and the Exec menu. ProcessInjector.cs enumerates live targets, filters for Roblox, validates helper deployment, runs injections asynchronously and keeps the last report for diagnostics.
 - Expanded the runtime with `warn`, a writable `getgenv()` table, Luau tracebacks on errors, and runtime version reporting in the host ready frame. Diagnostics now shows runtime version, deployment, process injection status, last operation and recent operations and output.
 - Added Luau syntax highlighting, smart editor indentation and Tab/Shift+Tab block operations. Reworked the console with timestamps, wrapping, message counts, search shortcut and copy/context actions.
 - Added crash logging with global exception handlers and corrupt-settings backup/recovery. Improved adaptive toolbar and command-row sizing across DPI scales and fixed high-DPI toolbar clipping.
-- Added automated coverage for runtime additions, live injection across the three generic methods, Roblox CFG/shadow-vtable selftest, theme recoloring, Roblox injection dialog method, corrupt settings recovery, and high-DPI layout. Bumped the release version to 2.1.0.
+- Added automated coverage for runtime additions, live injection across the three generic methods, Roblox CFG/shadow-vtable selftest, theme recoloring, Roblox injection dialog method, corrupt settings recovery, and high-DPI layout. Bumped the release version to 1.0.0.
 
 ## 2.0 Overdrive local candidate
 

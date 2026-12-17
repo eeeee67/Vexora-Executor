@@ -2,7 +2,8 @@
 
 ## Roblox path and visual refresh
 
-- Added the Roblox threadless injection method (CFG bitmap pattern scan and patch, Heartbeat job shadow vtable, RX shellcode) and Roblox runtime bridge (`luaL_loadstring` detour/status export).
+- Added the Roblox threadless injection method (`.byfron` CFG bitmap scan/commit/patch, Heartbeat inline-name job selection, shadow vtable, RX entry shellcode) with manual runtime mapping and a TLS-free runtime DLL; live-verified on RobloxPlayerBeta 0.751.
+- Added the Roblox runtime bridge (`luaL_loadstring` readable-page scan, unique-match detour/status export) and fixed injection dialogs to auto-select RobloxPlayerBeta.exe rather than RobloxCrashHandler.exe.
 - Rebuilt the Dashboard as a command center with hero banner, runtime/session/Roblox-target/last-injection cards and quick actions.
 - Added custom neon buttons, gradient sidebar/header/gutter/panels and a restyled Roblox-focused injection dialog with method hints.
 - Implemented real theme switching with four palettes, recursive workspace recoloring and saved selection; replaced the old placeholder theme message box.

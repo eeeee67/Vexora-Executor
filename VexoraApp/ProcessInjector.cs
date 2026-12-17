@@ -16,6 +16,7 @@ internal enum InjectionMethod
 internal sealed record InjectionTarget(int Pid, string Name, string? Path)
 {
     public bool IsRoblox => Name.Contains("Roblox", StringComparison.OrdinalIgnoreCase);
+    public bool IsRobloxPlayer => Name.Equals("RobloxPlayerBeta.exe", StringComparison.OrdinalIgnoreCase);
     public override string ToString() =>
         Path is null or "" ? $"{Name}  ·  PID {Pid}" : $"{Name}  ·  PID {Pid}  ·  {Path}";
 }
@@ -72,7 +73,8 @@ internal static class ProcessInjector
             }
         }
         return targets
-            .OrderByDescending(target => target.IsRoblox)
+            .OrderByDescending(target => target.IsRobloxPlayer)
+            .ThenByDescending(target => target.IsRoblox)
             .ThenBy(target => target.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(target => target.Pid)
             .ToArray();

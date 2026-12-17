@@ -215,7 +215,7 @@ internal sealed class ProcessInjectionDialog : Form
     private void RefreshTargets()
     {
         int? previousPid = (_targets.SelectedItem as InjectionTarget)?.Pid;
-        var visible = _allTargets.Where(target => !_robloxOnly.Checked || target.IsRoblox || target.Pid == Environment.ProcessId)
+        var visible = _allTargets.Where(target => !_robloxOnly.Checked || target.IsRobloxPlayer || target.Pid == Environment.ProcessId)
             .ToArray();
         _targets.BeginUpdate();
         try
@@ -224,11 +224,11 @@ internal sealed class ProcessInjectionDialog : Form
             foreach (var target in visible) _targets.Items.Add(target);
             int selected = Array.FindIndex(visible, target => target.Pid == previousPid);
             if (selected < 0)
-                selected = Array.FindIndex(visible, target => target.IsRoblox);
+                selected = Array.FindIndex(visible, target => target.IsRobloxPlayer);
             if (selected >= 0) _targets.SelectedIndex = selected;
             else if (_targets.Items.Count > 0) _targets.SelectedIndex = 0;
             else SetResult(_robloxOnly.Checked
-                ? "No Roblox process is running. Clear “Roblox processes only” to show every process."
+                ? "No RobloxPlayerBeta.exe process is running. Launch Roblox, then clear “Roblox processes only” to show every process."
                 : "No target processes were found.");
         }
         finally { _targets.EndUpdate(); }
@@ -239,11 +239,11 @@ internal sealed class ProcessInjectionDialog : Form
     private void UpdateHint()
     {
         if (IsDisposed) return;
-        bool roblox = (_targets.SelectedItem as InjectionTarget)?.IsRoblox == true;
+        bool roblox = (_targets.SelectedItem as InjectionTarget)?.IsRobloxPlayer == true;
         var method = _methods.SelectedItem is MethodItem item ? item.Method : InjectionMethod.Auto;
         string text = method switch
         {
-            InjectionMethod.RobloxVtable when !roblox => "Roblox vtable requires RobloxPlayerBeta.dll loaded in the selected process.",
+            InjectionMethod.RobloxVtable when !roblox => "Roblox vtable requires RobloxPlayerBeta.exe (not RobloxCrashHandler) loaded in the selected process.",
             InjectionMethod.RobloxVtable => "Threadless path: scans RobloxPlayerBeta for the CFG bitmap and Heartbeat job vtable, then swaps a read-only shadow vtable.",
             InjectionMethod.ThreadHijack => "Thread hijack: pauses one existing target thread, calls LoadLibraryW on a private RX shellcode page, then resumes it.",
             InjectionMethod.NtCreateThreadEx => "NtCreateThreadEx: creates a native remote thread (use the hidden-thread option from the CLI if needed).",

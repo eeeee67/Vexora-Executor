@@ -19,6 +19,9 @@ extern "C" {
 // ---------- Initialization / Shutdown ----------
 VEXORA_API int VEXORA_CALL VexoraRuntime_Initialize(void);
 VEXORA_API void VEXORA_CALL VexoraRuntime_Shutdown(void);
+// Called from the injected Roblox Heartbeat hook to drain queued scripts on
+// the game thread.
+VEXORA_API void VEXORA_CALL VexoraRuntime_Heartbeat(void);
 
 // ---------- Luau Script Execution ----------
 // Compiles and executes a Luau script string.
