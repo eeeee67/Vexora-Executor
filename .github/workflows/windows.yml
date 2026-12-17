@@ -32,9 +32,22 @@ jobs:
         shell: pwsh
         run: ./scripts/New-ReleasePackage.ps1
       - uses: actions/upload-artifact@v4
+        id: publish-artifact
+        continue-on-error: true
         with:
           name: windows-x64-verification
           path: |
             VexoraApp/Artifacts/Distribution/
             VexoraApp/Artifacts/CI-Tests.txt
           if-no-files-found: error
+      - name: Report verification and artifact status
+        shell: pwsh
+        env:
+          ARTIFACT_OUTCOME: ${{ steps.publish-artifact.outcome }}
+        run: |
+          if ($env:ARTIFACT_OUTCOME -eq 'success') {
+            'Build, tests, extracted-package check, and artifact upload passed.' >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            Write-Output '::warning::Build and tests passed, but artifact upload failed. See the upload step for details.'
+            'Build, tests, and extracted-package check passed. The artifact upload failed. See the upload step for details.' >> $env:GITHUB_STEP_SUMMARY
+          }

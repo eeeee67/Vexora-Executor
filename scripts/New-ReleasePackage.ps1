@@ -7,7 +7,16 @@ $distribution = New-Item (Join-Path $app 'Artifacts/Distribution') -ItemType Dir
 $version = $settings.Project.PropertyGroup.Version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a semantic version in Directory.Build.props.' }
 $zip = Join-Path $distribution.FullName "Vexora-v$version-windows-x64.zip"
-& "$app/Publish-Release.ps1" -Dotnet $Dotnet -Zip $zip
+$stage = Join-Path $app ("Artifacts/PackageStage-" + [Guid]::NewGuid().ToString('N'))
+& "$app/Publish-Release.ps1" -Dotnet $Dotnet -Output $stage -Zip $zip
+$archive = [IO.Compression.ZipFile]::OpenRead($zip)
+try {
+    $expected = @('VexoraApp.exe', 'Native/VexoraHost.exe', 'Native/VexoraRuntime.dll', 'Native/VexoraInjector.exe', 'Native/Luau-LICENSE.txt')
+    $actual = @($archive.Entries | Where-Object Name | ForEach-Object { $_.FullName.Replace('\', '/') })
+    if (Compare-Object ($expected | Sort-Object) ($actual | Sort-Object)) {
+        throw 'Unexpected release ZIP file inventory.'
+    }
+} finally { $archive.Dispose() }
 $verify = Join-Path ([IO.Path]::GetTempPath()) ('vexora-release-' + [Guid]::NewGuid())
 Expand-Archive -LiteralPath $zip -DestinationPath $verify
 $stdout = Join-Path $verify 'health.txt'

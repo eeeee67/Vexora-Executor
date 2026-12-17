@@ -19,6 +19,9 @@ extern "C" {
 // ---------- Initialization / Shutdown ----------
 VEXORA_API int VEXORA_CALL VexoraRuntime_Initialize(void);
 VEXORA_API void VEXORA_CALL VexoraRuntime_Shutdown(void);
+// Called from the injected Roblox Heartbeat hook to drain queued scripts on
+// the game thread.
+VEXORA_API void VEXORA_CALL VexoraRuntime_Heartbeat(void);
 
 // ---------- Luau Script Execution ----------
 // Compiles and executes a Luau script string.
@@ -50,6 +53,13 @@ VEXORA_API void VEXORA_CALL VexoraRuntime_SetLogCallback(VexoraLogCallback callb
 
 // ---------- Version ----------
 VEXORA_API int VEXORA_CALL VexoraRuntime_GetVersion(int* major, int* minor, int* patch);
+
+// ---------- Roblox bridge ----------
+// When this DLL is loaded into RobloxPlayerBeta.exe, loading it locates
+// luaL_loadstring by pattern scan and installs a detour to capture the Lua
+// state and register executor globals. Returns 0 when active (hooked), 1 when
+// Roblox is present but the scan/hook failed, 2 when not inside Roblox.
+VEXORA_API int VEXORA_CALL VexoraRuntime_RobloxStatus(char* detail, int detailCapacity);
 
 #ifdef __cplusplus
 }

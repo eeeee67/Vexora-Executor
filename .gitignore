@@ -26,3 +26,7 @@
 *.safetensors
 *.user
 /VexoraApp/.gitignore
+*.old
+/NativeBenchmark/build/
+/Official Build/
+/Vexora-UI-Workshop/dist/

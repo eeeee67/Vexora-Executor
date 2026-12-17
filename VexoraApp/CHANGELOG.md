@@ -1,5 +1,25 @@
 # Vexora Release changelog
 
+## Roblox path and visual refresh
+
+- Added the Roblox threadless injection method (`.byfron` CFG bitmap scan/commit/patch, Heartbeat inline-name job selection, shadow vtable, RX entry shellcode) with manual runtime mapping and a TLS-free runtime DLL; live-verified on RobloxPlayerBeta 0.751.
+- Added the Roblox runtime bridge (`luaL_loadstring` readable-page scan, unique-match detour/status export) and fixed injection dialogs to auto-select RobloxPlayerBeta.exe rather than RobloxCrashHandler.exe.
+- Rebuilt the Dashboard as a command center with hero banner, runtime/session/Roblox-target/last-injection cards and quick actions.
+- Added custom neon buttons, gradient sidebar/header/gutter/panels and a restyled Roblox-focused injection dialog with method hints.
+- Implemented real theme switching with four palettes, recursive workspace recoloring and saved selection; replaced the old placeholder theme message box.
+
+## Process injection and diagnostics
+
+- Bundled Native/VexoraInjector.exe and added the Diagnostics, Tools and Exec menu entry points for choosing a live process, optional Roblox filter, DLL and injection method.
+- Added last-injection reporting and a diagnostics summary covering host, runtime version, deployment, process injection, device, CLR, last operation and recent console output.
+- Added runtime `warn`, writable `getgenv()`, traceback errors and version information in the ready frame.
+
+## Editor and console
+
+- Added a single-pass Luau syntax highlighter, smart auto-indent, and Tab/Shift+Tab indentation commands.
+- Reworked console output with timestamps, wrap toggle, message counts, search focus shortcut, context menu and consistent retention behavior.
+- Added crash logs, global exception handling, corrupt-settings backup and recovery, and adaptive command-row heights for high-DPI displays.
+
 ## Visual layout
 
 - Compared the previous running-window capture with Vexora Dark Neon UI Style Guide.png. Replaced the repeated branding and white native tab background with a compact header, a cyan-to-violet accent, dark tabs, and a console aligned under the editor.

@@ -13,7 +13,7 @@ internal static class HostService
     }
 }
 
-internal sealed class HostConnection : IAsyncDisposable
+internal sealed class HostConnection : IRuntimeConnection
 {
     private readonly NamedPipeClient _pipe;
     private readonly Process _process;
@@ -26,6 +26,16 @@ internal sealed class HostConnection : IAsyncDisposable
     }
 
     public bool HasExited => _disposed || _process.HasExited;
+    public string RuntimeVersion => _pipe.RuntimeVersion;
+    public string Describe()
+    {
+        if (HasExited) return "Host stopped";
+        _process.Refresh();
+        var modules = _process.Modules.Cast<ProcessModule>().Select(module => module.ModuleName)
+            .Where(name => name is "VexoraHost.exe" or "VexoraRuntime.dll");
+        return $"Host PID {_process.Id}\n{_process.WorkingSet64 / (1024 * 1024)} MiB working set · {_process.TotalProcessorTime.TotalMilliseconds:F0} ms CPU\n" +
+            string.Join("\n", modules);
+    }
 
     private static string HostPath => Path.Combine(AppContext.BaseDirectory, "Native", "VexoraHost.exe");
 
@@ -74,17 +84,18 @@ internal sealed class HostConnection : IAsyncDisposable
         }
     }
 
-    public async Task<string?> ExecuteAsync(string script, Action<string> log, CancellationToken token)
+    public async Task<string?> ExecuteAsync(string script, Action<string> log, CancellationToken token,
+        bool validate = false, int timeoutSeconds = 8)
     {
         if (script.Contains('\0') || Encoding.UTF8.GetByteCount(script) > 1024 * 1024)
             throw new ArgumentException("Script must be UTF-8 text up to 1 MiB without NUL characters.");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        deadline.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 4, 8)));
         try
         {
             using var abort = deadline.Token.Register(AbortProcess);
-            var result = await _pipe.ExecuteAsync(Encoding.UTF8.GetBytes(script), log, deadline.Token).ConfigureAwait(false);
+            var result = await _pipe.ExecuteAsync(Encoding.UTF8.GetBytes(script), log, deadline.Token, validate).ConfigureAwait(false);
             deadline.Token.ThrowIfCancellationRequested();
             return result;
         }
